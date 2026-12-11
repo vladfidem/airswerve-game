@@ -146,21 +146,32 @@ export class ChromaRenderer implements ScreenProjector {
   }
 
   static async create(container: HTMLElement): Promise<ChromaRenderer> {
-    const renderer = new THREE.WebGPURenderer({
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(
-      Math.max(1, container.clientWidth),
-      Math.max(1, container.clientHeight),
-    );
+    const createWithOptions = async (forceWebGL: boolean): Promise<THREE.WebGPURenderer> => {
+      const r = new THREE.WebGPURenderer({
+        antialias: true,
+        powerPreference: 'high-performance',
+        forceWebGL,
+      });
+      r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      r.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight));
+      await r.init();
+      return r;
+    };
 
-    await renderer.init();
+    let renderer: THREE.WebGPURenderer;
+    try {
+      renderer = await createWithOptions(false);
+    } catch {
+      renderer = await createWithOptions(true);
+    }
 
     const instance = new ChromaRenderer(container, renderer);
     const backend = (renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend;
     instance.backendLabel = backend?.isWebGPUBackend ? 'webgpu' : 'webgl2';
+
+    renderer.onDeviceLost = () => {
+      instance.usePostProcessing = false;
+    };
 
     renderer.domElement.className = 'arena-canvas';
     container.appendChild(renderer.domElement);

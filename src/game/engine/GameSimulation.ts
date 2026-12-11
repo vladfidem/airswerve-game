@@ -140,7 +140,7 @@ export class GameSimulation {
       dashActiveTime: 0,
       snapCooldown: 0,
       slingshotBoostTime: 0,
-      invulnTime: 0,
+      invulnTime: 0.85,
       overChasm: false,
       fallingTime: 0,
       prevDash: false,
