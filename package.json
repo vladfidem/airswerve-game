@@ -1,0 +1,30 @@
+{
+  "name": "chroma-tether",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CHROMA TETHER — Spider-Verse x Acid Pop 2-player LAN kinetic action game",
+  "scripts": {
+    "dev": "bun run scripts/dev.ts",
+    "dev:client": "vite --host 0.0.0.0 --port 5173",
+    "dev:server": "bun run server/index.ts",
+    "build": "vite build",
+    "start": "NODE_ENV=production bun run server/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@dimforge/rapier2d-compat": "^0.14.0",
+    "qrcode": "^1.5.4",
+    "three": "^0.175.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/qrcode": "^1.5.5",
+    "@types/three": "^0.175.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2",
+    "vitest": "^3.1.1"
+  }
+}
