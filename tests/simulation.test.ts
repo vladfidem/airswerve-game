@@ -1,108 +1,150 @@
 import { describe, expect, it } from 'vitest';
-import { ARENA_CONFIG, ZERO_INPUT } from '../src/game/types';
+import { ARENA_CONFIG, ZERO_INPUT, type AiDifficulty } from '../src/game/types';
 import { GameSimulation } from '../src/game/engine/GameSimulation';
 import { BotController } from '../src/game/engine/BotController';
 
-describe('GameSimulation — Co-op Arena', () => {
-  it('slices unshielded enemies caught across a taut tether and emits 40ms hit-stop juice', async () => {
-    const sim = await GameSimulation.create({ mode: 'coop' });
+describe('GameSimulation — CHROMA COURT (Gravity Tennis)', () => {
+  it('transitions from 0.85s serve telegraph into live playing state with a launched ball', async () => {
+    const sim = await GameSimulation.create({ status: 'serve' });
     try {
-      sim.debugSetPlayers({ x: -5.5, y: 0 }, { x: 5.5, y: 0 });
-      sim.debugClearEnemies();
-      sim.debugSpawnEnemy({ kind: 'chaser', x: 0, y: 0, hp: 1, shieldHp: 0 });
+      const initial = sim.getSnapshot();
+      expect(initial.status).toBe('serve');
+      expect(initial.serveCountdown).toBeCloseTo(ARENA_CONFIG.serveDuration, 2);
+      expect(Math.hypot(initial.serveDirection.x, initial.serveDirection.y)).toBeCloseTo(1, 2);
 
-      sim.step(ARENA_CONFIG.fixedDt, [ZERO_INPUT, ZERO_INPUT]);
+      // Step past 0.85s serve countdown
+      for (let i = 0; i < 110; i++) {
+        sim.step(ARENA_CONFIG.fixedDt, [ZERO_INPUT, ZERO_INPUT]);
+      }
+
       const snap = sim.getSnapshot();
       const events = sim.drainEvents();
-
-      expect(snap.enemies.length).toBe(0);
-      expect(snap.score).toBeGreaterThan(0);
-      expect(snap.combo).toBeGreaterThanOrEqual(1);
-      expect(events.some((e) => e.type === 'hitstop' && e.durationMs >= 40)).toBe(true);
-      expect(events.some((e) => e.type === 'callout' && e.key === 'sliced')).toBe(true);
+      expect(snap.status).toBe('playing');
+      expect(Math.hypot(snap.ball.vx, snap.ball.vy)).toBeGreaterThan(10);
+      expect(snap.ball.trajectoryPreview.length).toBe(14);
+      expect(events.some((e) => e.type === 'callout' && e.key === 'serve')).toBe(true);
+      expect(events.some((e) => e.type === 'sfx' && e.sound === 'serve')).toBe(true);
     } finally {
       sim.dispose();
     }
   });
 
-  it('requires a slingshot-boosted partner impact to shatter a shielded enemy', async () => {
-    const sim = await GameSimulation.create({ mode: 'coop' });
+  it('auto-bounces the ball cleanly across the net on sphere contact', async () => {
+    const sim = await GameSimulation.create({ status: 'playing' });
     try {
-      sim.debugSetPlayers({ x: -5.5, y: 0 }, { x: 5.5, y: 0 });
-      sim.debugClearEnemies();
-      sim.debugSpawnEnemy({ kind: 'shielded', x: 0, y: 0, hp: 2, shieldHp: 1 });
+      sim.debugSetPlayers({ x: -10, y: 0 }, { x: 10, y: 0 });
+      sim.debugSetBall(-8.9, 0.2, -15, 0, 1.0);
 
-      // Taut beam alone should NOT shatter shield
-      sim.step(ARENA_CONFIG.fixedDt, [ZERO_INPUT, ZERO_INPUT]);
-      expect(sim.getSnapshot().enemies[0]?.shieldHp).toBe(1);
+      for (let i = 0; i < 6; i++) {
+        sim.step(ARENA_CONFIG.fixedDt, [ZERO_INPUT, ZERO_INPUT]);
+      }
 
-      // Player 0 triggers slingshot snap to launch Player 1 straight through the shielded brute at (0,0)
+      const snap = sim.getSnapshot();
+      const events = sim.drainEvents();
+      expect(snap.ball.vx).toBeGreaterThan(10);
+      expect(snap.ball.lastHitBy).toBe(0);
+      expect(snap.ball.rallyCount).toBeGreaterThanOrEqual(1);
+      expect(events.some((e) => e.type === 'sfx' && e.sound === 'bounce')).toBe(true);
+    } finally {
+      sim.dispose();
+    }
+  });
+
+  it('triggers directional SMASH inside Strike Ring with speed ramp, 40ms hit-stop, and gravity crater', async () => {
+    const sim = await GameSimulation.create({ status: 'playing' });
+    try {
+      sim.debugSetPlayers({ x: -10, y: 0 }, { x: 10, y: 0 });
+      // Inside strikeRadius (2.7) and sweet spot (< 1.95)
+      sim.debugSetBall(-8.3, 0, -14, 0, 1.0);
+
+      expect(sim.getSnapshot().players[0].ballInStrikeZone).toBe(true);
+
+      // Hold Up (moveY = 1) + SMASH -> slices upward toward top-right corner!
       sim.step(ARENA_CONFIG.fixedDt, [
-        { moveX: 0, moveY: 0, dash: false, snap: true },
+        { moveX: 0, moveY: 1, smash: true, wave: false },
         ZERO_INPUT,
       ]);
 
-      // Advance simulation so slingshot-boosted P1 collides with enemy at origin
-      let shattered = false;
-      for (let i = 0; i < 60; i++) {
+      const snap = sim.getSnapshot();
+      const events = sim.drainEvents();
+
+      expect(snap.ball.vx).toBeGreaterThan(12);
+      expect(snap.ball.vy).toBeGreaterThan(6);
+      expect(snap.ball.speedMultiplier).toBeGreaterThanOrEqual(1.28);
+      expect(snap.wells.length).toBeGreaterThanOrEqual(1);
+      expect(events.some((e) => e.type === 'hitstop' && e.durationMs >= 40)).toBe(true);
+      expect(
+        events.some((e) => e.type === 'callout' && (e.key === 'smash' || e.key === 'perfect')),
+      ).toBe(true);
+    } finally {
+      sim.dispose();
+    }
+  });
+
+  it('performs a Dive Dash when SMASH is pressed outside the Strike Ring', async () => {
+    const sim = await GameSimulation.create({ status: 'playing' });
+    try {
+      sim.debugSetPlayers({ x: -10, y: 0 }, { x: 10, y: 0 });
+      // Ball far away on opponent side
+      sim.debugSetBall(6, 0, 12, 0, 1.0);
+
+      expect(sim.getSnapshot().players[0].ballInStrikeZone).toBe(false);
+
+      sim.step(ARENA_CONFIG.fixedDt, [
+        { moveX: 0, moveY: 1, smash: true, wave: false },
+        ZERO_INPUT,
+      ]);
+
+      const snap = sim.getSnapshot();
+      const events = sim.drainEvents();
+      expect(snap.players[0].vy).toBeGreaterThan(12);
+      expect(snap.players[0].dashCooldown).toBeGreaterThan(0);
+      expect(events.some((e) => e.type === 'sfx' && e.sound === 'dash')).toBe(true);
+    } finally {
+      sim.dispose();
+    }
+  });
+
+  it('curves a straight-flying ball via WAVE gravity deformation and triggers CLASH on opposing waves', async () => {
+    const sim = await GameSimulation.create({ status: 'playing' });
+    try {
+      sim.debugSetPlayers({ x: -7, y: -3.5 }, { x: 7, y: 3.5 });
+      // Ball flying straight horizontally along y = 0
+      sim.debugSetBall(-3, 0, 13, 0, 1.0);
+
+      // Both players launch opposing Gravity Waves!
+      sim.step(ARENA_CONFIG.fixedDt, [
+        { moveX: 0, moveY: 0, smash: false, wave: true },
+        { moveX: 0, moveY: 0, smash: false, wave: true },
+      ]);
+
+      let sawClash = false;
+      let maxAbsVy = 0;
+
+      for (let i = 0; i < 85; i++) {
         sim.step(ARENA_CONFIG.fixedDt, [ZERO_INPUT, ZERO_INPUT]);
+        const snap = sim.getSnapshot();
+        maxAbsVy = Math.max(maxAbsVy, Math.abs(snap.ball.vy));
         const ev = sim.drainEvents();
-        if (ev.some((e) => e.type === 'callout' && e.key === 'shatter')) {
-          shattered = true;
-          break;
+        if (ev.some((e) => e.type === 'callout' && e.key === 'clash')) {
+          sawClash = true;
         }
       }
 
-      expect(shattered).toBe(true);
+      // Gravity waves + wells visibly curved the horizontal ball and triggered CLASH!
+      expect(maxAbsVy).toBeGreaterThan(2.0);
+      expect(sawClash).toBe(true);
     } finally {
       sim.dispose();
     }
   });
 
-  it('marks victory when the Prism Warden boss is defeated', async () => {
-    const sim = await GameSimulation.create({ mode: 'coop' });
+  it('awards goals on baseline breach and declares victory at targetScore (first to 5)', async () => {
+    const sim = await GameSimulation.create({ status: 'playing', targetScore: 5 });
     try {
-      sim.debugSetWave(4);
-      sim.debugClearEnemies();
-      sim.debugSetPlayers({ x: -5.5, y: 0 }, { x: 5.5, y: 0 });
-      sim.debugSpawnEnemy({ kind: 'boss', x: 0, y: 0, hp: 1, shieldHp: 0 });
-
-      sim.step(ARENA_CONFIG.fixedDt, [ZERO_INPUT, ZERO_INPUT]);
-      const snap = sim.getSnapshot();
-      expect(snap.status).toBe('victory');
-    } finally {
-      sim.dispose();
-    }
-  });
-});
-
-describe('GameSimulation — Versus 1v1 Kinetic Pinball', () => {
-  it('accelerates the unstable orb into overdrive when whipped by the tether snap', async () => {
-    const sim = await GameSimulation.create({ mode: 'versus' });
-    try {
-      sim.debugSetPlayers({ x: -4.5, y: -4 }, { x: -4.5, y: 4 });
-      sim.debugSetOrb(-4.2, 0, -14, 0, 1.8);
-
-      sim.step(ARENA_CONFIG.fixedDt, [
-        { moveX: 1, moveY: 0, dash: false, snap: true },
-        ZERO_INPUT,
-      ]);
-      const snap = sim.getSnapshot();
-      const events = sim.drainEvents();
-
-      expect(snap.orb.speedMultiplier).toBeGreaterThan(2.0);
-      expect(snap.orb.overdrive).toBe(true);
-      expect(events.some((e) => e.type === 'hitstop')).toBe(true);
-    } finally {
-      sim.dispose();
-    }
-  });
-
-  it('awards a goal and declares winner when the orb breaches an end wall at match point', async () => {
-    const sim = await GameSimulation.create({ mode: 'versus', versusTarget: 1 });
-    try {
-      sim.debugSetPlayers({ x: -8, y: 5 }, { x: 8, y: 5 });
-      sim.debugSetOrb(ARENA_CONFIG.halfWidth - 0.85, 0, 32, 0, 2.0);
+      sim.debugSetPlayers({ x: -10, y: 6 }, { x: 10, y: 6 });
+      sim.debugSetScore(4, 2);
+      sim.debugSetBall(ARENA_CONFIG.halfWidth - 0.6, 0, 30, 0, 2.0);
 
       for (let i = 0; i < 15; i++) {
         sim.step(ARENA_CONFIG.fixedDt, [ZERO_INPUT, ZERO_INPUT]);
@@ -110,27 +152,49 @@ describe('GameSimulation — Versus 1v1 Kinetic Pinball', () => {
       }
 
       const snap = sim.getSnapshot();
-      expect(snap.versusScore[0]).toBe(1);
+      const events = sim.drainEvents();
+      expect(snap.score).toEqual([5, 2]);
       expect(snap.status).toBe('victory');
       expect(snap.winner).toBe(0);
+      expect(events.some((e) => e.type === 'sfx' && e.sound === 'victory')).toBe(true);
+    } finally {
+      sim.dispose();
+    }
+  });
+
+  it('runs a live AI-vs-AI Gravity Tennis rally in attract mode while keeping status attract', async () => {
+    const sim = await GameSimulation.create({ status: 'attract' });
+    try {
+      for (let i = 0; i < 240; i++) {
+        sim.step(ARENA_CONFIG.fixedDt, [ZERO_INPUT, ZERO_INPUT]);
+      }
+      const snap = sim.getSnapshot();
+      expect(snap.status).toBe('attract');
+      expect(snap.ball.active).toBe(true);
     } finally {
       sim.dispose();
     }
   });
 });
 
-describe('BotController', () => {
-  it('produces valid bounded movement vectors in both Co-op and Versus modes', async () => {
-    const bot = new BotController(1);
+describe('BotController — 3 AI difficulties', () => {
+  it('produces valid bounded inputs across chill, pro, and acid difficulties', async () => {
+    const sim = await GameSimulation.create({ status: 'playing' });
+    try {
+      sim.debugSetPlayers({ x: -9, y: -2 }, { x: 9, y: 0 });
+      sim.debugSetBall(7.5, 0.5, 16, 2, 1.4);
+      const snap = sim.getSnapshot();
 
-    const coop = await GameSimulation.create({ mode: 'coop' });
-    const coopInput = bot.computeInput(coop.getSnapshot());
-    expect(Math.hypot(coopInput.moveX, coopInput.moveY)).toBeLessThanOrEqual(1.01);
-    coop.dispose();
-
-    const versus = await GameSimulation.create({ mode: 'versus' });
-    const versusInput = bot.computeInput(versus.getSnapshot());
-    expect(Math.hypot(versusInput.moveX, versusInput.moveY)).toBeLessThanOrEqual(1.01);
-    versus.dispose();
+      const difficulties: AiDifficulty[] = ['chill', 'pro', 'acid'];
+      for (const diff of difficulties) {
+        const bot = new BotController(1, diff);
+        const inp = bot.computeInput(snap);
+        expect(Math.hypot(inp.moveX, inp.moveY)).toBeLessThanOrEqual(1.01);
+        expect(typeof inp.smash).toBe('boolean');
+        expect(typeof inp.wave).toBe('boolean');
+      }
+    } finally {
+      sim.dispose();
+    }
   });
 });

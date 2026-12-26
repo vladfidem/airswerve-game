@@ -1,8 +1,21 @@
 import type { ComicCalloutKey } from '../i18n/messages';
 
-export type GameMode = 'coop' | 'versus';
 export type PlayMode = 'local' | 'bot' | 'lan-host' | 'lan-client' | 'pad';
 export type PlayerId = 0 | 1;
+export type AiDifficulty = 'chill' | 'pro' | 'acid';
+export type GameStatus = 'attract' | 'serve' | 'playing' | 'paused' | 'victory';
+export type AccentColor = 'cyan' | 'fuchsia' | 'lime' | 'white';
+
+export type SfxSound =
+  | 'serve'
+  | 'bounce'
+  | 'smash'
+  | 'perfect'
+  | 'dash'
+  | 'wave'
+  | 'clash'
+  | 'goal'
+  | 'victory';
 
 export interface Vec2 {
   x: number;
@@ -13,26 +26,31 @@ export interface PlayerInput {
   /** Normalized movement vector in [-1, 1] */
   moveX: number;
   moveY: number;
-  /** Rising-edge or held dash trigger */
-  dash: boolean;
-  /** Rising-edge or held tether snap / slingshot release trigger */
-  snap: boolean;
+  /** Rising-edge or held SMASH (inside strike ring) / DIVE DASH (outside ring) */
+  smash: boolean;
+  /** Rising-edge or held Gravity WAVE trigger */
+  wave: boolean;
 }
 
 export const ZERO_INPUT: Readonly<PlayerInput> = Object.freeze({
   moveX: 0,
   moveY: 0,
-  dash: false,
-  snap: false,
+  smash: false,
+  wave: false,
 });
 
 export interface ArenaConfig {
   readonly halfWidth: number;
   readonly halfHeight: number;
   readonly playerRadius: number;
-  readonly tetherRestLength: number;
-  readonly tetherMaxLength: number;
-  readonly tetherSliceTension: number;
+  readonly ballRadius: number;
+  readonly strikeRadius: number;
+  readonly netClearance: number;
+  readonly targetScore: number;
+  readonly serveDuration: number;
+  readonly waveCooldown: number;
+  readonly dashCooldown: number;
+  readonly smashCooldown: number;
   readonly fixedDt: number;
 }
 
@@ -40,11 +58,55 @@ export const ARENA_CONFIG: ArenaConfig = Object.freeze({
   halfWidth: 16,
   halfHeight: 9.5,
   playerRadius: 0.72,
-  tetherRestLength: 5.5,
-  tetherMaxLength: 13.5,
-  tetherSliceTension: 0.58,
+  ballRadius: 0.56,
+  strikeRadius: 2.7,
+  netClearance: 1.1,
+  targetScore: 5,
+  serveDuration: 0.85,
+  waveCooldown: 1.35,
+  dashCooldown: 0.55,
+  smashCooldown: 0.2,
   fixedDt: 1 / 120,
 });
+
+export interface GravityWaveState {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  strength: number;
+  owner: PlayerId | 'neutral';
+  age: number;
+  duration: number;
+  color: AccentColor;
+}
+
+export interface GravityWellState {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  depth: number;
+  owner: PlayerId | 'neutral';
+  age: number;
+  duration: number;
+  color: 'cyan' | 'fuchsia' | 'lime';
+}
+
+export interface BallState {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  speedMultiplier: number;
+  overdrive: boolean;
+  lastHitBy: PlayerId | null;
+  rallyCount: number;
+  trajectoryPreview: Vec2[];
+}
 
 export interface PlayerState {
   id: PlayerId;
@@ -53,96 +115,35 @@ export interface PlayerState {
   vx: number;
   vy: number;
   radius: number;
+  strikeRadius: number;
+  ballInStrikeZone: boolean;
+  smashCooldown: number;
   dashCooldown: number;
   dashActiveTime: number;
-  snapCooldown: number;
-  slingshotBoostTime: number;
-  invulnTime: number;
-  overChasm: boolean;
-  fallingTime: number;
-}
-
-export type EnemyKind = 'chaser' | 'shielded' | 'splitter' | 'boss';
-
-export interface EnemyState {
-  id: number;
-  kind: EnemyKind;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  radius: number;
-  hp: number;
-  maxHp: number;
-  shieldHp: number;
-  maxShieldHp: number;
-  phase: number;
+  waveCooldown: number;
+  waveCooldownMax: number;
   hitFlash: number;
-  angle: number;
-}
-
-export interface ChasmState {
-  id: number;
-  x: number;
-  y: number;
-  radius: number;
-}
-
-export interface OrbState {
-  active: boolean;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  radius: number;
-  speedMultiplier: number;
-  lastTouchBy: PlayerId | null;
-  overdrive: boolean;
-  bounces: number;
-}
-
-export interface ShockwaveEvent {
-  id: number;
-  x: number;
-  y: number;
-  strength: number;
-  color: 'cyan' | 'fuchsia' | 'lime' | 'white';
 }
 
 export type GameEvent =
   | { type: 'hitstop'; durationMs: number; aberration: number; shake: number }
   | { type: 'callout'; key: ComicCalloutKey; x: number; y: number; color: 'cyan' | 'fuchsia' | 'lime' }
-  | { type: 'shockwave'; x: number; y: number; strength: number; color: 'cyan' | 'fuchsia' | 'lime' | 'white' }
-  | { type: 'burst'; x: number; y: number; count: number; color: 'cyan' | 'fuchsia' | 'lime' | 'white'; speed: number }
-  | { type: 'sfx'; sound: 'dash' | 'snap' | 'slice' | 'slingshot' | 'shieldBreak' | 'orbHit' | 'goal' | 'damage' | 'bossWave' | 'victory'; intensity: number; pitchStep?: number };
-
-export interface TetherState {
-  length: number;
-  tension: number; // 0..1 normalized stretch above rest length
-  slicingActive: boolean;
-  snapFlash: number; // 0..1 visual flash
-  midpointX: number;
-  midpointY: number;
-}
+  | { type: 'burst'; x: number; y: number; count: number; color: AccentColor; speed: number }
+  | { type: 'sfx'; sound: SfxSound; intensity: number; pitchStep?: number };
 
 export interface GameSnapshot {
   tick: number;
   time: number;
-  mode: GameMode;
-  status: 'attract' | 'playing' | 'paused' | 'victory' | 'gameover';
-  winner: PlayerId | null;
+  status: GameStatus;
+  serveCountdown: number;
+  serveDirection: Vec2;
   players: [PlayerState, PlayerState];
-  tether: TetherState;
-  enemies: EnemyState[];
-  chasms: ChasmState[];
-  orb: OrbState;
-  // Co-op metrics
-  wave: number;
-  score: number;
-  combo: number;
-  teamHp: number;
-  maxTeamHp: number;
-  // Versus metrics
-  versusScore: [number, number];
-  versusTarget: number;
+  ball: BallState;
+  waves: GravityWaveState[];
+  wells: GravityWellState[];
+  score: [number, number];
+  targetScore: number;
+  winner: PlayerId | null;
+  maxRallySpeed: number;
+  aiDifficulty: AiDifficulty;
 }

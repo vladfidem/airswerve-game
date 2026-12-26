@@ -1,144 +1,198 @@
-import { ARENA_CONFIG, type GameSnapshot, type PlayerId, type PlayerInput } from '../types';
-import { clamp, normalize2 } from '../physics/tetherMath';
+import {
+  ARENA_CONFIG,
+  type AiDifficulty,
+  type GameSnapshot,
+  type PlayerId,
+  type PlayerInput,
+} from '../types';
+import { clamp, normalize2 } from '../physics/GravityField';
+
+interface DifficultyProfile {
+  moveScale: number;
+  previewIndex: number;
+  trackingJitter: number;
+  homeDepth: number;
+  smashEngageDist: number;
+  allowDashSave: boolean;
+  allowWave: boolean;
+  waveAggression: number;
+}
+
+const DIFFICULTY_PROFILES: Record<AiDifficulty, DifficultyProfile> = {
+  chill: {
+    moveScale: 0.65,
+    previewIndex: 2,
+    trackingJitter: 1.05,
+    homeDepth: 11.4,
+    smashEngageDist: 2.0,
+    allowDashSave: false,
+    allowWave: true,
+    waveAggression: 0.18,
+  },
+  pro: {
+    moveScale: 0.88,
+    previewIndex: 6,
+    trackingJitter: 0.28,
+    homeDepth: 9.8,
+    smashEngageDist: 2.55,
+    allowDashSave: true,
+    allowWave: true,
+    waveAggression: 0.58,
+  },
+  acid: {
+    moveScale: 1.0,
+    previewIndex: 9,
+    trackingJitter: 0.0,
+    homeDepth: 8.2,
+    smashEngageDist: 2.85,
+    allowDashSave: true,
+    allowWave: true,
+    waveAggression: 0.92,
+  },
+};
 
 /**
- * Autonomous AI controller for Player 2 (or Player 1) operating strictly
- * through the standard PlayerInput interface.
+ * Autonomous AI Gravity Tennis rival supporting 3 difficulty levels ('chill' | 'pro' | 'acid').
+ * Operates strictly through the standard PlayerInput interface.
  */
 export class BotController {
   private readonly id: PlayerId;
+  private difficulty: AiDifficulty;
+  private prevSmash = false;
+  private prevWave = false;
 
-  constructor(id: PlayerId = 1) {
+  constructor(id: PlayerId = 1, difficulty: AiDifficulty = 'pro') {
     this.id = id;
+    this.difficulty = difficulty;
+  }
+
+  setDifficulty(difficulty: AiDifficulty): void {
+    this.difficulty = difficulty;
+  }
+
+  getDifficulty(): AiDifficulty {
+    return this.difficulty;
   }
 
   computeInput(snapshot: GameSnapshot): PlayerInput {
+    const profile = DIFFICULTY_PROFILES[this.difficulty];
     const self = snapshot.players[this.id];
-    const partner = snapshot.players[this.id === 0 ? 1 : 0];
+    const rival = snapshot.players[this.id === 0 ? 1 : 0];
+    const ball = snapshot.ball;
 
-    if (snapshot.mode === 'coop') {
-      return this.computeCoopInput(snapshot, self, partner);
-    }
-    return this.computeVersusInput(snapshot, self, partner);
-  }
+    const sideSign = this.id === 0 ? -1 : 1;
+    const homeX = sideSign * profile.homeDepth;
 
-  private computeCoopInput(
-    snapshot: GameSnapshot,
-    self: GameSnapshot['players'][0],
-    partner: GameSnapshot['players'][0],
-  ): PlayerInput {
-    // 1. Rescue partner if sinking over a chasm!
-    if (partner.overChasm && partner.fallingTime > 0.25) {
-      const away = normalize2(self.x - partner.x, self.y - partner.y);
+    // Position gently during serve countdown or inactive ball
+    if (snapshot.status === 'serve' || !ball.active) {
+      const serveBiasY = clamp(snapshot.serveDirection.y * 4.0, -4.5, 4.5);
+      const steer = normalize2(homeX - self.x, serveBiasY - self.y);
+      const distHome = Math.hypot(homeX - self.x, serveBiasY - self.y);
+      const scale = Math.min(1, distHome * 0.5) * profile.moveScale;
+      this.prevSmash = false;
+      this.prevWave = false;
       return {
-        moveX: away.x,
-        moveY: away.y,
-        dash: false,
-        snap: snapshot.tether.tension >= 0.28,
+        moveX: steer.x * scale,
+        moveY: steer.y * scale,
+        smash: false,
+        wave: false,
       };
     }
 
-    // 2. Avoid chasms ourselves
-    for (const chasm of snapshot.chasms) {
-      const dist = Math.hypot(self.x - chasm.x, self.y - chasm.y);
-      if (dist < chasm.radius + 1.4) {
-        const escape = normalize2(self.x - chasm.x, self.y - chasm.y);
-        return {
-          moveX: escape.x,
-          moveY: escape.y,
-          dash: dist < chasm.radius + 0.3 && self.dashCooldown <= 0,
-          snap: false,
-        };
+    const ballHeadingTowardSelf = this.id === 0 ? ball.vx < -0.5 : ball.vx > 0.5;
+    const ballOnSelfHalf = this.id === 0 ? ball.x < 0 : ball.x > 0;
+
+    // Sample curved trajectory preview so Pro/Acid read gravity bends accurately
+    const preview = ball.trajectoryPreview;
+    const sampleIdx = Math.min(preview.length - 1, profile.previewIndex);
+    const predicted =
+      sampleIdx >= 0 ? preview[sampleIdx] : { x: ball.x + ball.vx * 0.14, y: ball.y + ball.vy * 0.14 };
+
+    // Deterministic slight human tracking offset on chill/pro
+    const jitterY =
+      profile.trackingJitter > 0
+        ? Math.sin(snapshot.time * 2.1 + this.id * 1.7) * profile.trackingJitter
+        : 0;
+
+    let targetX = homeX;
+    let targetY = clamp(predicted.y * 0.55 + jitterY, -ARENA_CONFIG.halfHeight + 1.5, ARENA_CONFIG.halfHeight - 1.5);
+
+    if (ballHeadingTowardSelf || ballOnSelfHalf) {
+      // Intercept along curved trajectory inside our court half
+      const minX = this.id === 0 ? -ARENA_CONFIG.halfWidth + 1.6 : ARENA_CONFIG.netClearance + 0.6;
+      const maxX = this.id === 0 ? -ARENA_CONFIG.netClearance - 0.6 : ARENA_CONFIG.halfWidth - 1.6;
+      const desiredInterceptX = this.difficulty === 'acid' ? predicted.x * 0.88 : homeX * 0.45 + predicted.x * 0.55;
+      targetX = clamp(desiredInterceptX, minX, maxX);
+      targetY = clamp(predicted.y + jitterY, -ARENA_CONFIG.halfHeight + 1.1, ARENA_CONFIG.halfHeight - 1.1);
+    }
+
+    const toTarget = normalize2(targetX - self.x, targetY - self.y);
+    const distToTarget = Math.hypot(targetX - self.x, targetY - self.y);
+    const moveMag = Math.min(1, distToTarget * 0.75) * profile.moveScale;
+
+    let moveX = toTarget.x * moveMag;
+    let moveY = toTarget.y * moveMag;
+
+    // Determine SMASH / DIVE-DASH trigger
+    const distToBall = Math.hypot(ball.x - self.x, ball.y - self.y);
+    let wantsSmash = false;
+
+    if (self.ballInStrikeZone && self.smashCooldown <= 0 && distToBall <= profile.smashEngageDist) {
+      // Aim directional slice away from rival's vertical position into open corner!
+      const openCornerY = rival.y >= 0 ? -1 : 1;
+      moveY = clamp(openCornerY * (this.difficulty === 'chill' ? 0.45 : 0.9), -1, 1);
+      moveX = clamp(moveX, -0.5, 0.5);
+      // Re-normalize move vector so magnitude never exceeds 1
+      const norm = Math.hypot(moveX, moveY);
+      if (norm > 1) {
+        moveX /= norm;
+        moveY /= norm;
+      }
+      // On chill, occasionally let auto-bounce return instead of smashing every ball
+      const chillSmashGate = this.difficulty !== 'chill' || Math.floor(snapshot.time * 2) % 2 === 0;
+      wantsSmash = chillSmashGate;
+    } else if (
+      profile.allowDashSave &&
+      ballHeadingTowardSelf &&
+      self.dashCooldown <= 0 &&
+      distToBall > self.strikeRadius + 1.4 &&
+      Math.abs(predicted.y - self.y) > 4.2 &&
+      Math.abs(ball.x - self.x) < 7.5
+    ) {
+      // Dive-dash to reach wide curved corner shots
+      wantsSmash = true;
+    }
+
+    // Determine strategic Gravity WAVE trigger
+    let wantsWave = false;
+    if (profile.allowWave && self.waveCooldown <= 0) {
+      const ballMidCourt = Math.abs(ball.x) < 7.5;
+      const incomingRivalWave = snapshot.waves.some(
+        (w) => w.owner !== 'neutral' && w.owner !== this.id && w.radius > 4 && w.radius < 15,
+      );
+      const outgoingShot = !ballHeadingTowardSelf && ball.lastHitBy === this.id && ballMidCourt;
+
+      if (this.difficulty === 'acid') {
+        wantsWave = incomingRivalWave || outgoingShot || (ballHeadingTowardSelf && Math.abs(ball.x) < 4);
+      } else if (this.difficulty === 'pro') {
+        wantsWave = (outgoingShot || incomingRivalWave) && Math.sin(snapshot.time * 1.9 + this.id) > 1 - profile.waveAggression * 2;
+      } else {
+        // Chill uses wave occasionally so beginners see the gravity mechanic without getting overwhelmed
+        wantsWave = outgoingShot && Math.floor(snapshot.time) % 5 === 0;
       }
     }
 
-    // 3. Pick highest-priority enemy (shielded or closest) and flank opposite the partner
-    //    so the Chroma Tether stretches straight across the enemy!
-    if (snapshot.enemies.length > 0) {
-      const target = snapshot.enemies.reduce((best, cur) => {
-        const dCur = Math.hypot(cur.x - self.x, cur.y - self.y);
-        const dBest = Math.hypot(best.x - self.x, best.y - self.y);
-        return dCur < dBest ? cur : best;
-      });
-
-      // Desired position is on the far side of target from partner, ~4.5 units beyond enemy
-      const fromPartner = normalize2(target.x - partner.x, target.y - partner.y);
-      const flankX = clamp(
-        target.x + fromPartner.x * 4.8,
-        -ARENA_CONFIG.halfWidth + 2,
-        ARENA_CONFIG.halfWidth - 2,
-      );
-      const flankY = clamp(
-        target.y + fromPartner.y * 4.8,
-        -ARENA_CONFIG.halfHeight + 2,
-        ARENA_CONFIG.halfHeight - 2,
-      );
-
-      const steer = normalize2(flankX - self.x, flankY - self.y);
-      const distToFlank = Math.hypot(flankX - self.x, flankY - self.y);
-
-      // If enemy is shielded and we have tension aligned through it, trigger snap to catapult partner!
-      const shouldSnap =
-        target.shieldHp > 0 &&
-        snapshot.tether.tension > 0.52 &&
-        self.snapCooldown <= 0;
-
-      return {
-        moveX: distToFlank > 0.6 ? steer.x : 0,
-        moveY: distToFlank > 0.6 ? steer.y : 0,
-        dash: distToFlank > 7.5 && self.dashCooldown <= 0,
-        snap: shouldSnap,
-      };
-    }
-
-    // Idle orbit around center
-    const toHome = normalize2(4.5 - self.x, 0 - self.y);
-    return { moveX: toHome.x * 0.5, moveY: toHome.y * 0.5, dash: false, snap: false };
-  }
-
-  private computeVersusInput(
-    snapshot: GameSnapshot,
-    self: GameSnapshot['players'][0],
-    _partner: GameSnapshot['players'][0],
-  ): PlayerInput {
-    const orb = snapshot.orb;
-    const defendX = this.id === 1 ? ARENA_CONFIG.halfWidth - 4.2 : -ARENA_CONFIG.halfWidth + 4.2;
-
-    if (!orb.active) {
-      const toDef = normalize2(defendX - self.x, -self.y);
-      return { moveX: toDef.x * 0.6, moveY: toDef.y * 0.6, dash: false, snap: false };
-    }
-
-    // Predict orb position slightly ahead
-    const leadT = 0.16;
-    const predX = clamp(
-      orb.x + orb.vx * leadT,
-      -ARENA_CONFIG.halfWidth + 1.5,
-      ARENA_CONFIG.halfWidth - 1.5,
-    );
-    const predY = clamp(
-      orb.y + orb.vy * leadT,
-      -ARENA_CONFIG.halfHeight + 1.5,
-      ARENA_CONFIG.halfHeight - 1.5,
-    );
-
-    const orbHeadingTowardSelf = this.id === 1 ? orb.vx > 0 : orb.vx < 0;
-    const targetX = orbHeadingTowardSelf
-      ? clamp(predX, this.id === 1 ? -1 : -ARENA_CONFIG.halfWidth + 2, this.id === 1 ? ARENA_CONFIG.halfWidth - 1.5 : 1)
-      : defendX;
-    const targetY = predY;
-
-    const toTarget = normalize2(targetX - self.x, targetY - self.y);
-    const distToOrb = Math.hypot(orb.x - self.x, orb.y - self.y);
-
-    const dash = distToOrb < 3.4 && orbHeadingTowardSelf && self.dashCooldown <= 0;
-    const snap = distToOrb < 4.5 && snapshot.tether.tension > 0.45 && self.snapCooldown <= 0;
+    // Emit clean rising edges so buttons don't stay latched
+    const smash = wantsSmash && !this.prevSmash;
+    const wave = wantsWave && !this.prevWave;
+    this.prevSmash = wantsSmash;
+    this.prevWave = wantsWave;
 
     return {
-      moveX: toTarget.x,
-      moveY: toTarget.y,
-      dash,
-      snap,
+      moveX: clamp(moveX, -1, 1),
+      moveY: clamp(moveY, -1, 1),
+      smash,
+      wave,
     };
   }
 }
