@@ -93,7 +93,7 @@ const server = Bun.serve<WsData>({
       }
     }
 
-    return new Response('CHROMA TETHER LAN Signaling Server Online', {
+    return new Response('CHROMA COURT LAN Signaling Server Online', {
       status: 200,
       headers: { 'Content-Type': 'text/plain' },
     });
@@ -115,7 +115,7 @@ const server = Bun.serve<WsData>({
 
       const peer = ws.data.peer;
       if (msg.type === 'create-room') {
-        registry.createRoom(peer, msg.mode);
+        registry.createRoom(peer);
       } else if (msg.type === 'join-room') {
         registry.joinRoom(msg.code, peer, msg.role);
       } else if (
@@ -135,5 +135,5 @@ const server = Bun.serve<WsData>({
 
 const lanIp = detectLanIpv4();
 console.log(
-  `[CHROMA TETHER] Signaling server listening on http://0.0.0.0:${server.port} (LAN: http://${lanIp}:${CLIENT_PORT})`,
+  `[CHROMA COURT] Signaling server listening on http://0.0.0.0:${server.port} (LAN: http://${lanIp}:${CLIENT_PORT})`,
 );

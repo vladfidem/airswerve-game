@@ -1,7 +1,8 @@
 import type { PlayerInput } from '../game/types';
 
 /**
- * Captures keyboard (WASD + Arrows) and HTML5 Gamepad API inputs for 1P or Local 2P hotseat.
+ * Captures keyboard (WASD + Arrows) and HTML5 Gamepad API inputs for Solo or Local 2P Gravity Tennis.
+ * Maps actions cleanly to { moveX, moveY, smash, wave }.
  */
 export class LocalInputManager {
   private readonly pressed = new Set<string>();
@@ -39,15 +40,15 @@ export class LocalInputManager {
     if (this.pressed.has('KeyW') || (allowArrowAliases && this.pressed.has('ArrowUp'))) y += 1;
     if (this.pressed.has('KeyS') || (allowArrowAliases && this.pressed.has('ArrowDown'))) y -= 1;
 
-    const dash =
+    const smash =
       this.pressed.has('Space') ||
       (allowArrowAliases && (this.pressed.has('Enter') || this.pressed.has('KeyJ')));
-    const snap =
+    const wave =
       this.pressed.has('ShiftLeft') ||
       this.pressed.has('KeyE') ||
       (allowArrowAliases && (this.pressed.has('ShiftRight') || this.pressed.has('KeyK')));
 
-    return this.mergeGamepad(0, { moveX: x, moveY: y, dash, snap });
+    return this.mergeGamepad(0, { moveX: x, moveY: y, smash, wave });
   }
 
   readPlayer2(): PlayerInput {
@@ -58,13 +59,13 @@ export class LocalInputManager {
     if (this.pressed.has('ArrowUp')) y += 1;
     if (this.pressed.has('ArrowDown')) y -= 1;
 
-    const dash = this.pressed.has('Enter') || this.pressed.has('Numpad0');
-    const snap =
+    const smash = this.pressed.has('Enter') || this.pressed.has('Numpad0');
+    const wave =
       this.pressed.has('Slash') ||
       this.pressed.has('ShiftRight') ||
       this.pressed.has('Period');
 
-    return this.mergeGamepad(1, { moveX: x, moveY: y, dash, snap });
+    return this.mergeGamepad(1, { moveX: x, moveY: y, smash, wave });
   }
 
   private mergeGamepad(index: number, kb: PlayerInput): PlayerInput {
@@ -78,10 +79,11 @@ export class LocalInputManager {
 
     const moveX = Math.abs(kb.moveX) > 0.1 ? kb.moveX : gx;
     const moveY = Math.abs(kb.moveY) > 0.1 ? kb.moveY : gy;
-    const dash = kb.dash || Boolean(pad.buttons[0]?.pressed) || Boolean(pad.buttons[5]?.pressed);
-    const snap = kb.snap || Boolean(pad.buttons[1]?.pressed) || Boolean(pad.buttons[4]?.pressed);
+    // Standard Gamepad: A (0) / RB (5) = SMASH, B (1) / LB (4) = WAVE
+    const smash = kb.smash || Boolean(pad.buttons[0]?.pressed) || Boolean(pad.buttons[5]?.pressed);
+    const wave = kb.wave || Boolean(pad.buttons[1]?.pressed) || Boolean(pad.buttons[4]?.pressed);
 
-    return { moveX, moveY, dash, snap };
+    return { moveX, moveY, smash, wave };
   }
 
   dispose(): void {

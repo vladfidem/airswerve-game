@@ -1,9 +1,9 @@
 {
   "name": "chroma-tether",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "CHROMA TETHER — Spider-Verse x Acid Pop 2-player LAN kinetic action game",
+  "description": "CHROMA COURT — Spider-Verse x Acid Pop Gravity Tennis (WebGPU + Rapier2D + LAN WebRTC)",
   "scripts": {
     "dev": "bun run scripts/dev.ts",
     "dev:client": "vite --host 0.0.0.0 --port 5173",

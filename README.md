@@ -1,35 +1,35 @@
-# CHROMA TETHER
+# CHROMA COURT — Gravity Tennis (`v2.0.0`)
 
-Кооперативно-дуельний кінетичний екшн на двох (LAN / Local / AI) у стилі **Spider-Verse × Acid Pop**.
+Hyper-juicy 1v1 **Spider-Verse × Acid Pop** gravity tennis (Solo vs AI / Local 2P / LAN WebRTC + QR Phone Gamepad) where **expanding gravity waves and court craters visibly warp the 3D arena floor and physically curve the ball in real time**.
 
-## Особливості
+## Highlights
 
-- **Co-op Arena (Хвилі та бос Prism Warden)**: натягуйте еластичний промінь, щоб розрізати ворогів навпіл, катапультуйте напарника (`SNAP`) у фуксієві щити та рятуйте один одного над прірвами.
-- **Versus 1v1 (Кінетичний пінбол)**: відбивайте нестабільне ядро ривками (`DASH`) або ловіть його у петлю променя + `SNAP`, розганяючи до `OVERDRIVE!` доки хтось не пропустить гол.
-- **Миттєвий LAN (WebRTC P2P + Bun WebSockets)**: гравець 1 створює кімнату та отримує локальне посилання і **QR-код** — гравець 2 підключається за секунду з ноутбука або з телефону як **тактильний геймпад із гіроскопом і вібрацією**.
-- **Рендер**: Three.js WebGPU (`three/webgpu` + `three/tsl` з авто-фолбеком на WebGL2), halftone-шейдери, хроматична аберація, 40 мс hit-stop, коміксні вигуки (`SNAP!`, `OVERDRIVE!`, `SLICED!`, `SLINGSHOT!`) і деформація сітки арени від гравітаційних хвиль.
-- **Фізика**: Rapier2D (WebAssembly) із фіксованим кроком `120 Hz`.
-- **Звук**: процедурний Web Audio API синтвейв-біт (124 BPM), де натяг струни та удари звучать у тон поточної гармонії.
-- **Інтерфейс**: двомовний перемикач **UA / EN**, локальна гра на одній клавіатурі (`WASD` + `Стрілки`), підтримка USB/Bluetooth-геймпадів та тренувальний AI-напарник.
+- **3-Second Readability (`MOVE + SMASH` · `WAVE bends court` · `First to 5`)**: Split court (Cyan Left vs. Fuchsia Right) with a laser Center Net, auto-bounce paddle safety, glowing Acid Lime **Strike Ring** around each player when the ball enters smash range, and a real-time holographic **Curved Trajectory Ribbon** ahead of the ball.
+- **Unified `GravityField` Physics & Visuals**: Every `WAVE` (`Shift` / `E` / `/`) and `SMASH` crater deforms the `68×42` court grid along Z and directly accelerates the ball at `120 Hz` (*What You See Is What Moves the Ball*). Opposing waves colliding near the ball trigger a resonant **`CLASH!`**.
+- **Smart 3-Difficulty AI Rival**: Switch between **Chill**, **Pro**, and **Acid** (`Лайт` / `Про` / `Кислота`) in Solo vs AI — plus a live AI-vs-AI Gravity Tennis attract rally running behind the lobby.
+- **Instant LAN Multiplayer (WebRTC P2P + Bun WebSockets)**: Host a LAN room to get a 4-character room code, local Wi-Fi link, and **SVG QR code**. Join in 1 second from a second laptop or from your phone as a **Tactile + Gyroscope Gravity Pad** whose giant `SMASH` button pulses Acid Lime and vibrates when the ball enters your Strike Ring.
+- **WebGPU + TSL Visuals**: Three.js `three/webgpu` + `three/tsl` (with automatic WebGL2 fallback and device-loss recovery), Spider-Verse halftone & radial chromatic aberration post-processing, 40 ms hit-stop, comic callouts (`SERVE!`, `SMASH!`, `PERFECT!`, `WAVE!`, `CLASH!`, `OVERDRIVE!`, `GOAL!`), and 3,600 GPU instanced particles.
+- **Deterministic Physics & Procedural Audio**: Rapier2D (WASM) `120 Hz` court simulation + Web Audio API 124 BPM synthwave engine with harmonic impacts and deep sub-bass gravity wave drops.
+- **Bilingual UA / EN Interface**: Instant `UA / EN` switcher, keyboard hotseat, and automatic USB/Bluetooth gamepad support (`A` = SMASH, `B` = WAVE).
 
-## Швидкий старт
+## Quick Start
 
 ```bash
 bun install
 bun run dev
 ```
 
-- Гравець 1 відкриває `http://localhost:5173` (або локальну Wi-Fi адресу з консолі).
-- Для підключення з телефону або другого ноутбука в тій самій Wi-Fi мережі натисніть **«Створити LAN-кімнату»** і відскануйте QR-код.
+- Open `http://localhost:5173` (or your local Wi-Fi URL printed by the dev server).
+- To play across devices on the same Wi-Fi, click **Host LAN + QR** and scan the QR code on a phone or open the room link on a second laptop.
 
-### Production-збірка на одному порті (`:3000`)
+### Single-Port Production Build (`:3000`)
 
 ```bash
 bun run build
 bun run start
 ```
 
-## Перевірки
+## Verification
 
 ```bash
 bun run test
@@ -37,8 +37,10 @@ bun run typecheck
 bun run build
 ```
 
-## Керування (локально на одному ПК)
+## Controls (Local PC)
 
-- **Гравець 1 (Cyan)**: `W A S D` — рух, `Space` — ривок (`DASH`), `Left Shift` / `E` — снеп / катапульта (`SNAP`)
-- **Гравець 2 (Fuchsia)**: `Стрілки` — рух, `Enter` — ривок (`DASH`), `/` / `Right Shift` — снеп (`SNAP`)
-- **Пауза**: `Esc`
+- **Player 1 (Cyan)**: `W A S D` — Move, `Space` — `SMASH` (in lime ring) / Dive Dash (outside), `Left Shift` / `E` — `WAVE`
+- **Player 2 (Fuchsia)**: `Arrows` — Move, `Enter` — `SMASH` / Dive Dash, `/` or `Right Shift` — `WAVE`
+- **Solo vs AI**: Both `WASD` and `Arrows` work for Player 1
+- **USB / Bluetooth Gamepad**: Left Stick — Move, `A` / `RB` — `SMASH`, `B` / `LB` — `WAVE`
+- **Pause**: `Esc`

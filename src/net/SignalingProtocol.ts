@@ -1,4 +1,4 @@
-import type { GameEvent, GameMode, GameSnapshot, PlayerInput } from '../game/types';
+import type { GameEvent, GameSnapshot, PlayerInput } from '../game/types';
 
 export type GuestRole = 'pad' | 'screen';
 
@@ -8,7 +8,7 @@ export interface SignalPeer {
 }
 
 export type ClientSignalMessage =
-  | { type: 'create-room'; mode: GameMode }
+  | { type: 'create-room' }
   | { type: 'join-room'; code: string; role: GuestRole }
   | { type: 'rtc-offer'; sdp: string }
   | { type: 'rtc-answer'; sdp: string }
@@ -16,8 +16,8 @@ export type ClientSignalMessage =
   | { type: 'relay'; packet: WirePacket };
 
 export type ServerSignalMessage =
-  | { type: 'room-created'; code: string; mode: GameMode }
-  | { type: 'joined'; code: string; mode: GameMode; role: GuestRole }
+  | { type: 'room-created'; code: string }
+  | { type: 'joined'; code: string; role: GuestRole }
   | { type: 'peer-joined'; role: GuestRole }
   | { type: 'peer-left' }
   | { type: 'error'; reason: 'not-found' | 'room-full' | 'invalid-code' }
@@ -31,11 +31,11 @@ export type WirePacket =
   | { t: 'snap'; snapshot: GameSnapshot; events: GameEvent[]; ts: number }
   | {
       t: 'pad-hud';
-      mode: GameMode;
       status: GameSnapshot['status'];
-      tension: number;
-      hitPulse: boolean;
       scoreText: string;
+      ballInZone: boolean;
+      waveReady: number;
+      hitPulse: boolean;
       ts: number;
     }
   | { t: 'ping'; ts: number }
@@ -59,7 +59,6 @@ export function normalizeRoomCode(raw: string): string | null {
 
 interface RoomRecord {
   code: string;
-  mode: GameMode;
   host: SignalPeer;
   guest: SignalPeer | null;
   guestRole: GuestRole | null;
@@ -69,7 +68,7 @@ export class LanRoomRegistry {
   private readonly rooms = new Map<string, RoomRecord>();
   private readonly peerToRoom = new Map<string, string>();
 
-  createRoom(host: SignalPeer, mode: GameMode): string {
+  createRoom(host: SignalPeer): string {
     this.disconnect(host.id);
     let code = generateRoomCode();
     while (this.rooms.has(code)) {
@@ -77,13 +76,12 @@ export class LanRoomRegistry {
     }
     this.rooms.set(code, {
       code,
-      mode,
       host,
       guest: null,
       guestRole: null,
     });
     this.peerToRoom.set(host.id, code);
-    this.sendJson(host, { type: 'room-created', code, mode });
+    this.sendJson(host, { type: 'room-created', code });
     return code;
   }
 
@@ -112,7 +110,7 @@ export class LanRoomRegistry {
     room.guestRole = role;
     this.peerToRoom.set(guest.id, code);
 
-    this.sendJson(guest, { type: 'joined', code, mode: room.mode, role });
+    this.sendJson(guest, { type: 'joined', code, role });
     this.sendJson(room.host, { type: 'peer-joined', role });
     return { ok: true, code };
   }

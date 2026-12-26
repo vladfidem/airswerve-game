@@ -2,8 +2,8 @@ import QRCode from 'qrcode';
 import {
   ARENA_CONFIG,
   ZERO_INPUT,
+  type AiDifficulty,
   type GameEvent,
-  type GameMode,
   type GameSnapshot,
   type PlayerInput,
   type PlayMode,
@@ -38,11 +38,11 @@ export class AppController {
   private readonly juice = new JuiceState();
   private readonly audio = new SynthwaveAudio();
   private readonly input = new LocalInputManager();
-  private readonly bot = new BotController(1);
+  private readonly bot = new BotController(1, 'pro');
 
   private locale: Locale = detectDefaultLocale();
-  private selectedMode: GameMode = 'coop';
-  private playMode: PlayMode = 'local';
+  private aiDifficulty: AiDifficulty = 'pro';
+  private playMode: PlayMode = 'bot';
   private view: UiView = 'lobby';
 
   // LAN session state
@@ -66,17 +66,13 @@ export class AppController {
   private simAccum = 0;
   private lastHudStatus: GameSnapshot['status'] = 'attract';
   private hudRefs: {
-    wave?: HTMLElement;
-    score?: HTMLElement;
-    combo?: HTMLElement;
-    hpWrap?: HTMLElement;
-    bossWrap?: HTMLElement;
-    bossFill?: HTMLElement;
-    bossLabel?: HTMLElement;
-    vScore0?: HTMLElement;
-    vScore1?: HTMLElement;
-    orbSpeed?: HTMLElement;
-    tensionFill?: HTMLElement;
+    score0?: HTMLElement;
+    score1?: HTMLElement;
+    scoreMeta?: HTMLElement;
+    ballSpeed?: HTMLElement;
+    wavePill?: HTMLElement;
+    waveLabel?: HTMLElement;
+    waveFill?: HTMLElement;
     netBadge?: HTMLElement;
   } = {};
 
@@ -87,8 +83,8 @@ export class AppController {
   private readonly onKeyDown = (e: KeyboardEvent) => {
     if (e.code === 'Escape' && this.view === 'playing' && this.playMode !== 'lan-client') {
       const snap = this.sim.getSnapshot();
-      if (snap.status === 'playing' || snap.status === 'paused') {
-        this.sim.setPaused(snap.status === 'playing');
+      if (snap.status === 'playing' || snap.status === 'serve' || snap.status === 'paused') {
+        this.sim.setPaused(snap.status !== 'paused');
         this.renderUi();
       }
     }
@@ -101,6 +97,8 @@ export class AppController {
   }
 
   async init(): Promise<void> {
+    document.documentElement.lang = this.locale;
+
     const params = new URLSearchParams(window.location.search);
     const joinParam = params.get('join');
     const roleParam = params.get('role');
@@ -114,7 +112,10 @@ export class AppController {
       }
     }
 
-    this.sim = await GameSimulation.create({ mode: 'coop', status: 'attract' });
+    this.sim = await GameSimulation.create({
+      status: 'attract',
+      aiDifficulty: this.aiDifficulty,
+    });
     try {
       this.renderer = await ChromaRenderer.create(this.stageEl);
       this.renderer.resize();
@@ -164,6 +165,7 @@ export class AppController {
       },
       onToggleLocale: () => {
         this.locale = this.locale === 'uk' ? 'en' : 'uk';
+        document.documentElement.lang = this.locale;
         this.padView?.setLocale(this.locale);
       },
     });
@@ -238,7 +240,7 @@ export class AppController {
       this.updateLiveHud(snapshot);
       if (snapshot.status !== this.lastHudStatus) {
         this.lastHudStatus = snapshot.status;
-        if (snapshot.status === 'victory' || snapshot.status === 'gameover') {
+        if (snapshot.status === 'victory' || snapshot.status === 'paused') {
           this.renderUi();
         }
       }
@@ -271,18 +273,21 @@ export class AppController {
     const snap = this.sim.getSnapshot();
 
     if (this.lanGuestRole === 'pad') {
+      const p2 = snap.players[1];
+      const waveReady =
+        p2.waveCooldownMax > 0
+          ? Math.max(0, Math.min(1, 1 - p2.waveCooldown / p2.waveCooldownMax))
+          : 1;
       const hitPulse = events.some((e) => e.type === 'hitstop');
-      const scoreText =
-        snap.mode === 'coop'
-          ? `W${snap.wave} · ${snap.score}`
-          : `${snap.versusScore[0]} - ${snap.versusScore[1]}`;
+      const scoreText = `${snap.score[0]} : ${snap.score[1]}`;
+
       this.lan.sendPacket({
         t: 'pad-hud',
-        mode: snap.mode,
         status: snap.status,
-        tension: snap.tether.tension,
-        hitPulse,
         scoreText,
+        ballInZone: p2.ballInStrikeZone,
+        waveReady,
+        hitPulse,
         ts: nowMs,
       });
     } else {
@@ -299,19 +304,20 @@ export class AppController {
     this.audio.unlock();
     this.playMode = playMode;
     this.view = 'playing';
+    this.bot.setDifficulty(this.aiDifficulty);
     this.callouts.clear();
-    this.sim.reset({ mode: this.selectedMode, status: 'playing' });
-    this.lastHudStatus = 'playing';
+    this.sim.reset({ status: 'serve', aiDifficulty: this.aiDifficulty });
+    this.lastHudStatus = 'serve';
     this.renderUi();
   }
 
   private returnToLobby(): void {
     this.closeLan();
     this.view = 'lobby';
-    this.playMode = 'local';
+    this.playMode = 'bot';
     this.remoteSnapshot = null;
     this.callouts.clear();
-    this.sim.reset({ mode: this.selectedMode, status: 'attract' });
+    this.sim.reset({ status: 'attract', aiDifficulty: this.aiDifficulty });
     this.lastHudStatus = 'attract';
     this.renderUi();
   }
@@ -376,7 +382,7 @@ export class AppController {
     });
 
     try {
-      await this.lan.hostRoom(this.selectedMode);
+      await this.lan.hostRoom();
     } catch {
       this.lanError = t(this.locale, 'lanDisconnected');
       void this.renderLanHostPanel();
@@ -398,11 +404,10 @@ export class AppController {
     this.renderUi();
 
     this.lan = new LanTransport({
-      onJoined: (_c, mode) => {
-        this.selectedMode = mode;
+      onJoined: () => {
         this.lanPeerConnected = true;
         this.view = 'playing';
-        this.lastHudStatus = 'playing';
+        this.lastHudStatus = 'serve';
         this.renderUi();
       },
       onTransportChange: (ch) => {
@@ -447,12 +452,12 @@ export class AppController {
     const audioLabel = this.audio.isMuted() ? t(loc, 'hudAudioOff') : t(loc, 'hudAudioOn');
 
     return `
-      <div class="hud-cluster">
+      <div class="hud-cluster hud-cluster--right">
         <span class="badge">${gpuLabel}</span>
         <button type="button" class="btn btn--compact" data-act="toggle-locale">${loc === 'uk' ? 'UA / EN' : 'EN / UA'}</button>
         <button type="button" class="btn btn--compact" data-act="toggle-audio">${audioLabel}</button>
         ${
-          this.view === 'playing'
+          this.view === 'playing' && this.playMode !== 'lan-client'
             ? `<button type="button" class="btn btn--compact" data-act="pause">${t(loc, 'hudPause')}</button>`
             : ''
         }
@@ -475,15 +480,21 @@ export class AppController {
 
   private renderLobby(): void {
     const loc = this.locale;
-    const coopClass =
-      this.selectedMode === 'coop' ? 'halftone-panel mode-slab mode-slab--selected-coop' : 'halftone-panel mode-slab';
-    const versusClass =
-      this.selectedMode === 'versus'
-        ? 'halftone-panel mode-slab mode-slab--selected-versus'
-        : 'halftone-panel mode-slab';
+    const difficulties: Array<{ id: AiDifficulty; label: string }> = [
+      { id: 'chill', label: t(loc, 'aiChill') },
+      { id: 'pro', label: t(loc, 'aiPro') },
+      { id: 'acid', label: t(loc, 'aiAcid') },
+    ];
+
+    const diffPillsHtml = difficulties
+      .map((d) => {
+        const activeClass = this.aiDifficulty === d.id ? `diff-pill--active-${d.id}` : '';
+        return `<button type="button" class="diff-pill ${activeClass}" data-diff="${d.id}" aria-pressed="${this.aiDifficulty === d.id}">${d.label}</button>`;
+      })
+      .join('');
 
     this.uiRoot.innerHTML = `
-      <div class="top-bar">
+      <div class="top-bar top-bar--lobby">
         <div class="hud-cluster"></div>
         ${this.renderUtilityButtons()}
       </div>
@@ -491,33 +502,52 @@ export class AppController {
       <main class="lobby-screen">
         <div class="lobby-shell">
           <header class="hero-header">
-            <h1 class="hero-title">${t(loc, 'appTitle')}</h1>
-            <p class="hero-sub">${t(loc, 'appSubtitle')}</p>
+            <div class="hero-title-row">
+              <h1 class="hero-title">${t(loc, 'appTitle')}</h1>
+              <p class="hero-sub">${t(loc, 'appSubtitle')}</p>
+            </div>
           </header>
 
-          <section class="mode-grid" aria-label="Game modes">
-            <button type="button" class="${coopClass}" data-mode="coop">
-              <div class="mode-slab-title">
-                <span>${t(loc, 'modeCoopTitle')}</span>
-                <span style="color:var(--volt-cyan);font-size:0.85rem;">2P CO-OP</span>
+          <section class="rules-strip" aria-label="How to play">
+            <article class="halftone-panel rule-card rule-card--cyan">
+              <div class="rule-head">
+                <span class="rule-step">01</span>
+                <span class="rule-title">${t(loc, 'ruleMoveSmash')}</span>
               </div>
-              <p class="mode-slab-desc">${t(loc, 'modeCoopDesc')}</p>
-            </button>
+              <p class="rule-desc">${t(loc, 'ruleMoveSmashDesc')}</p>
+            </article>
 
-            <button type="button" class="${versusClass}" data-mode="versus">
-              <div class="mode-slab-title">
-                <span>${t(loc, 'modeVersusTitle')}</span>
-                <span style="color:var(--acid-fuchsia);font-size:0.85rem;">1V1 DUEL</span>
+            <article class="halftone-panel rule-card rule-card--lime">
+              <div class="rule-head">
+                <span class="rule-step">02</span>
+                <span class="rule-title">${t(loc, 'ruleWave')}</span>
               </div>
-              <p class="mode-slab-desc">${t(loc, 'modeVersusDesc')}</p>
-            </button>
+              <p class="rule-desc">${t(loc, 'ruleWaveDesc')}</p>
+            </article>
+
+            <article class="halftone-panel rule-card rule-card--fuchsia">
+              <div class="rule-head">
+                <span class="rule-step">03</span>
+                <span class="rule-title">${t(loc, 'ruleWin')}</span>
+              </div>
+              <p class="rule-desc">${t(loc, 'ruleWinDesc')}</p>
+            </article>
           </section>
 
-          <section class="action-grid">
-            <button type="button" class="btn btn--lime" data-act="play-local">${t(loc, 'playLocal')}</button>
-            <button type="button" class="btn btn--cyan" data-act="play-bot">${t(loc, 'playBot')}</button>
-            <button type="button" class="btn btn--fuchsia" data-act="lan-host">${t(loc, 'playLanHost')}</button>
-            <button type="button" class="btn" data-act="lan-join">${t(loc, 'playLanJoin')}</button>
+          <section class="halftone-panel launch-deck">
+            <div class="difficulty-bar">
+              <span class="difficulty-label">${t(loc, 'aiDifficultyLabel')}</span>
+              <div class="difficulty-pills" role="group" aria-label="${t(loc, 'aiDifficultyLabel')}">
+                ${diffPillsHtml}
+              </div>
+            </div>
+
+            <div class="action-grid">
+              <button type="button" class="btn btn--lime" data-act="play-bot">${t(loc, 'playBot')}</button>
+              <button type="button" class="btn btn--cyan" data-act="play-local">${t(loc, 'playLocal')}</button>
+              <button type="button" class="btn btn--fuchsia" data-act="lan-host">${t(loc, 'playLanHost')}</button>
+              <button type="button" class="btn" data-act="lan-join">${t(loc, 'playLanJoin')}</button>
+            </div>
           </section>
 
           <footer class="halftone-panel controls-strip">
@@ -531,18 +561,23 @@ export class AppController {
 
     this.bindCommonActions();
 
-    this.uiRoot.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
+    this.uiRoot.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.selectedMode = btn.dataset.mode === 'versus' ? 'versus' : 'coop';
-        this.renderLobby();
+        const next = btn.dataset.diff as AiDifficulty;
+        if (next === 'chill' || next === 'pro' || next === 'acid') {
+          this.aiDifficulty = next;
+          this.bot.setDifficulty(next);
+          this.sim.setAiDifficulty(next);
+          this.renderLobby();
+        }
       });
     });
 
-    this.uiRoot.querySelector('[data-act="play-local"]')?.addEventListener('click', () => {
-      this.startMatch('local');
-    });
     this.uiRoot.querySelector('[data-act="play-bot"]')?.addEventListener('click', () => {
       this.startMatch('bot');
+    });
+    this.uiRoot.querySelector('[data-act="play-local"]')?.addEventListener('click', () => {
+      this.startMatch('local');
     });
     this.uiRoot.querySelector('[data-act="lan-host"]')?.addEventListener('click', () => {
       void this.openLanHost();
@@ -582,7 +617,7 @@ export class AppController {
       : t(loc, 'lanWaitingPeer');
 
     this.uiRoot.innerHTML = `
-      <div class="top-bar">
+      <div class="top-bar top-bar--lobby">
         <div class="hud-cluster"></div>
         ${this.renderUtilityButtons()}
       </div>
@@ -632,7 +667,7 @@ export class AppController {
   private renderLanJoinPanel(): void {
     const loc = this.locale;
     this.uiRoot.innerHTML = `
-      <div class="top-bar">
+      <div class="top-bar top-bar--lobby">
         <div class="hud-cluster"></div>
         ${this.renderUtilityButtons()}
       </div>
@@ -697,60 +732,15 @@ export class AppController {
         ? this.remoteSnapshot
         : this.sim.getSnapshot();
 
-    const leftHud =
-      snap.mode === 'coop'
-        ? `
-          <div class="hud-plaque hud-plaque--cyan">
-            <div>
-              <div class="hud-metric-label">${t(loc, 'hudWave')}</div>
-              <div class="hud-metric-val" data-hud="wave">${snap.wave}</div>
-            </div>
-          </div>
-          <div class="hud-plaque hud-plaque--lime">
-            <div>
-              <div class="hud-metric-label">${t(loc, 'hudScore')}</div>
-              <div class="hud-metric-val" data-hud="score">${snap.score}</div>
-            </div>
-            <div>
-              <div class="hud-metric-label">${t(loc, 'hudCombo')}</div>
-              <div class="hud-metric-val" style="color:var(--toxic-lime);" data-hud="combo">x${Math.max(1, snap.combo)}</div>
-            </div>
-          </div>
-          <div class="hud-plaque hud-plaque--fuchsia">
-            <div>
-              <div class="hud-metric-label">${t(loc, 'hudTeamHp')}</div>
-              <div class="hp-pips" data-hud="hp"></div>
-            </div>
-          </div>
-        `
-        : `
-          <div class="hud-plaque hud-plaque--cyan">
-            <div class="versus-score">
-              <span class="score-cyan" data-hud="v0">${snap.versusScore[0]}</span>
-              <span style="color:var(--muted-lilac);font-size:1rem;">:</span>
-              <span class="score-fuchsia" data-hud="v1">${snap.versusScore[1]}</span>
-            </div>
-            <div class="hud-metric-label">${t(loc, 'hudFirstTo')} ${snap.versusTarget}</div>
-          </div>
-          <div class="hud-plaque hud-plaque--lime">
-            <div>
-              <div class="hud-metric-label">${t(loc, 'hudOrbSpeed')}</div>
-              <div class="hud-metric-val" data-hud="orb-speed">${snap.orb.speedMultiplier.toFixed(1)}x</div>
-            </div>
-          </div>
-        `;
-
     const netPill =
       this.playMode === 'lan-host' || this.playMode === 'lan-client'
         ? `<span class="badge badge--lime" data-hud="net">${this.roomCode}</span>`
         : '';
 
     const tipText =
-      snap.mode === 'coop'
-        ? snap.wave >= 2
-          ? t(loc, 'tipCoopShield')
-          : t(loc, 'tipCoopSlice')
-        : t(loc, 'tipVersusWhip');
+      this.playMode === 'local'
+        ? `${t(loc, 'controlsP1')} · ${t(loc, 'controlsP2')}`
+        : t(loc, 'controlsSingle');
 
     let overlayHtml = '';
     if (snap.status === 'paused') {
@@ -766,28 +756,28 @@ export class AppController {
           </div>
         </div>
       `;
-    } else if (snap.status === 'victory' || snap.status === 'gameover') {
-      const title =
-        snap.mode === 'coop'
-          ? snap.status === 'victory'
-            ? t(loc, 'victoryCoop')
-            : t(loc, 'gameOverCoop')
-          : snap.winner === 0
-            ? t(loc, 'victoryP1')
-            : t(loc, 'victoryP2');
-      const summary =
-        snap.mode === 'coop'
-          ? `${t(loc, 'hudScore')}: ${snap.score} · ${t(loc, 'hudWave')} ${snap.wave}`
-          : `${snap.versusScore[0]} — ${snap.versusScore[1]}`;
+    } else if (snap.status === 'victory') {
+      const p1Won = snap.winner === 0;
+      const title = p1Won ? t(loc, 'victoryP1') : t(loc, 'victoryP2');
+      const titleColor = p1Won ? 'var(--volt-cyan)' : 'var(--acid-fuchsia)';
 
       overlayHtml = `
         <div class="center-modal">
           <div class="halftone-panel modal-card">
-            <h2 class="modal-title" style="color:var(--toxic-lime);">${title}</h2>
-            <div style="font-family:var(--font-display);font-size:1.3rem;">${summary}</div>
+            <h2 class="modal-title" style="color:${titleColor};">${title}</h2>
+            <div class="modal-stats">
+              <div class="modal-stat-box">
+                <span class="hud-metric-label">${t(loc, 'scoreLabel')}</span>
+                <span class="modal-stat-val">${snap.score[0]} : ${snap.score[1]}</span>
+              </div>
+              <div class="modal-stat-box">
+                <span class="hud-metric-label">${t(loc, 'maxSpeedLabel')}</span>
+                <span class="modal-stat-val" style="color:var(--toxic-lime);">${snap.maxRallySpeed.toFixed(1)}x</span>
+              </div>
+            </div>
             <div class="modal-actions">
               <button type="button" class="btn btn--lime" data-act="restart">${t(loc, 'playAgain')}</button>
-              <button type="button" class="btn btn--fuchsia" data-act="menu">${t(loc, 'switchMode')}</button>
+              <button type="button" class="btn btn--fuchsia" data-act="menu">${t(loc, 'backToLobby')}</button>
             </div>
           </div>
         </div>
@@ -797,26 +787,42 @@ export class AppController {
     this.uiRoot.innerHTML = `
       <div class="top-bar">
         <div class="hud-cluster">
-          ${leftHud}
+          <div class="hud-plaque hud-plaque--lime">
+            <div>
+              <div class="hud-metric-label">${t(loc, 'hudBallSpeed')}</div>
+              <div class="hud-metric-val" data-hud="ball-speed">${snap.ball.speedMultiplier.toFixed(1)}x</div>
+            </div>
+          </div>
+
+          <div class="wave-pill wave-pill--ready" data-hud="wave-pill">
+            <span class="wave-pill-label" data-hud="wave-label">${t(loc, 'hudWaveReady')}</span>
+            <span class="wave-pill-track">
+              <span class="wave-pill-fill" data-hud="wave-fill"></span>
+            </span>
+          </div>
+
           ${netPill}
         </div>
+
+        <div class="scoreboard-plaque" aria-label="Scoreboard">
+          <div class="scoreboard-side">
+            <span class="scoreboard-team scoreboard-team--cyan">${t(loc, 'hudCyan')}</span>
+            <span class="scoreboard-num scoreboard-team--cyan" data-hud="s0">${snap.score[0]}</span>
+          </div>
+          <div class="scoreboard-sep">
+            <span class="scoreboard-colon">:</span>
+            <span class="scoreboard-meta" data-hud="meta">${t(loc, 'hudFirstTo')} ${snap.targetScore}</span>
+          </div>
+          <div class="scoreboard-side">
+            <span class="scoreboard-num scoreboard-team--fuchsia" data-hud="s1">${snap.score[1]}</span>
+            <span class="scoreboard-team scoreboard-team--fuchsia">${t(loc, 'hudFuchsia')}</span>
+          </div>
+        </div>
+
         ${this.renderUtilityButtons()}
       </div>
 
-      <div class="boss-bar-wrap" data-hud="boss-wrap" style="display:none;">
-        <div class="boss-bar-head">
-          <span>${t(loc, 'hudBoss')}</span>
-          <span data-hud="boss-label"></span>
-        </div>
-        <div class="boss-bar-track">
-          <div class="boss-bar-fill" data-hud="boss-fill" style="width:100%;"></div>
-        </div>
-      </div>
-
       <div class="bottom-hud">
-        <div class="tension-track">
-          <div class="tension-fill" data-hud="tension"></div>
-        </div>
         <div class="hud-tip">${tipText}</div>
       </div>
 
@@ -824,17 +830,13 @@ export class AppController {
     `;
 
     this.hudRefs = {
-      wave: this.uiRoot.querySelector('[data-hud="wave"]') as HTMLElement | undefined,
-      score: this.uiRoot.querySelector('[data-hud="score"]') as HTMLElement | undefined,
-      combo: this.uiRoot.querySelector('[data-hud="combo"]') as HTMLElement | undefined,
-      hpWrap: this.uiRoot.querySelector('[data-hud="hp"]') as HTMLElement | undefined,
-      bossWrap: this.uiRoot.querySelector('[data-hud="boss-wrap"]') as HTMLElement | undefined,
-      bossFill: this.uiRoot.querySelector('[data-hud="boss-fill"]') as HTMLElement | undefined,
-      bossLabel: this.uiRoot.querySelector('[data-hud="boss-label"]') as HTMLElement | undefined,
-      vScore0: this.uiRoot.querySelector('[data-hud="v0"]') as HTMLElement | undefined,
-      vScore1: this.uiRoot.querySelector('[data-hud="v1"]') as HTMLElement | undefined,
-      orbSpeed: this.uiRoot.querySelector('[data-hud="orb-speed"]') as HTMLElement | undefined,
-      tensionFill: this.uiRoot.querySelector('[data-hud="tension"]') as HTMLElement | undefined,
+      score0: this.uiRoot.querySelector('[data-hud="s0"]') as HTMLElement | undefined,
+      score1: this.uiRoot.querySelector('[data-hud="s1"]') as HTMLElement | undefined,
+      scoreMeta: this.uiRoot.querySelector('[data-hud="meta"]') as HTMLElement | undefined,
+      ballSpeed: this.uiRoot.querySelector('[data-hud="ball-speed"]') as HTMLElement | undefined,
+      wavePill: this.uiRoot.querySelector('[data-hud="wave-pill"]') as HTMLElement | undefined,
+      waveLabel: this.uiRoot.querySelector('[data-hud="wave-label"]') as HTMLElement | undefined,
+      waveFill: this.uiRoot.querySelector('[data-hud="wave-fill"]') as HTMLElement | undefined,
       netBadge: this.uiRoot.querySelector('[data-hud="net"]') as HTMLElement | undefined,
     };
 
@@ -856,41 +858,41 @@ export class AppController {
 
   private updateLiveHud(snap: GameSnapshot): void {
     const r = this.hudRefs;
-    if (r.tensionFill) {
-      r.tensionFill.style.width = `${Math.round(snap.tether.tension * 100)}%`;
+    const loc = this.locale;
+
+    if (r.score0) r.score0.textContent = String(snap.score[0]);
+    if (r.score1) r.score1.textContent = String(snap.score[1]);
+
+    if (r.scoreMeta) {
+      if (snap.status === 'serve') {
+        r.scoreMeta.textContent = t(loc, 'hudServe');
+        r.scoreMeta.classList.add('scoreboard-meta--serve');
+      } else {
+        r.scoreMeta.textContent = `${t(loc, 'hudFirstTo')} ${snap.targetScore}`;
+        r.scoreMeta.classList.remove('scoreboard-meta--serve');
+      }
     }
 
-    if (snap.mode === 'coop') {
-      if (r.wave) r.wave.textContent = String(snap.wave);
-      if (r.score) r.score.textContent = String(snap.score);
-      if (r.combo) r.combo.textContent = `x${Math.max(1, snap.combo)}`;
-      if (r.hpWrap) {
-        let html = '';
-        for (let i = 0; i < snap.maxTeamHp; i++) {
-          html += `<span class="hp-pip ${i < snap.teamHp ? 'hp-pip--filled' : ''}"></span>`;
-        }
-        if (r.hpWrap.innerHTML !== html) {
-          r.hpWrap.innerHTML = html;
-        }
-      }
-      const boss = snap.enemies.find((e) => e.kind === 'boss');
-      if (r.bossWrap && r.bossFill && r.bossLabel) {
-        if (boss) {
-          r.bossWrap.style.display = 'block';
-          const pct = Math.max(0, Math.round((boss.hp / boss.maxHp) * 100));
-          r.bossFill.style.width = `${pct}%`;
-          r.bossLabel.textContent = `PHASE ${boss.phase}${boss.shieldHp > 0 ? ' · SHIELDED' : ''}`;
-        } else {
-          r.bossWrap.style.display = 'none';
-        }
-      }
-    } else {
-      if (r.vScore0) r.vScore0.textContent = String(snap.versusScore[0]);
-      if (r.vScore1) r.vScore1.textContent = String(snap.versusScore[1]);
-      if (r.orbSpeed) {
-        r.orbSpeed.textContent = `${snap.orb.speedMultiplier.toFixed(1)}x`;
-        r.orbSpeed.style.color = snap.orb.overdrive ? 'var(--toxic-lime)' : 'var(--paper-cream)';
-      }
+    if (r.ballSpeed) {
+      r.ballSpeed.textContent = `${snap.ball.speedMultiplier.toFixed(1)}x`;
+      r.ballSpeed.classList.toggle('hud-metric-val--overdrive', snap.ball.overdrive);
+    }
+
+    const trackedPlayer = this.playMode === 'lan-client' ? snap.players[1] : snap.players[0];
+    const waveRatio =
+      trackedPlayer.waveCooldownMax > 0
+        ? Math.max(0, Math.min(1, 1 - trackedPlayer.waveCooldown / trackedPlayer.waveCooldownMax))
+        : 1;
+    const isWaveReady = waveRatio >= 0.99;
+
+    if (r.wavePill) {
+      r.wavePill.classList.toggle('wave-pill--ready', isWaveReady);
+    }
+    if (r.waveLabel) {
+      r.waveLabel.textContent = isWaveReady ? t(loc, 'hudWaveReady') : t(loc, 'hudWaveCharging');
+    }
+    if (r.waveFill) {
+      r.waveFill.style.width = `${Math.round(waveRatio * 100)}%`;
     }
 
     if (r.netBadge) {
@@ -913,7 +915,7 @@ export class AppController {
     this.uiRoot.querySelector('[data-act="pause"]')?.addEventListener('click', () => {
       if (this.playMode !== 'lan-client') {
         const snap = this.sim.getSnapshot();
-        this.sim.setPaused(snap.status === 'playing');
+        this.sim.setPaused(snap.status !== 'paused');
         this.renderUi();
       }
     });

@@ -1,4 +1,3 @@
-import type { GameMode } from '../game/types';
 import type {
   ClientSignalMessage,
   GuestRole,
@@ -9,8 +8,8 @@ import type {
 export type TransportChannel = 'none' | 'ws-relay' | 'webrtc';
 
 export interface LanTransportCallbacks {
-  onRoomCreated?: (code: string, mode: GameMode) => void;
-  onJoined?: (code: string, mode: GameMode, role: GuestRole) => void;
+  onRoomCreated?: (code: string) => void;
+  onJoined?: (code: string, role: GuestRole) => void;
   onPeerJoined?: (role: GuestRole) => void;
   onPeerLeft?: () => void;
   onTransportChange?: (channel: TransportChannel) => void;
@@ -55,6 +54,7 @@ export class LanTransport {
   private peerConnected = false;
   private channel: TransportChannel = 'none';
   private pingTimer: number | null = null;
+  private pendingRemoteIce: RTCIceCandidateInit[] = [];
   private closed = false;
 
   constructor(callbacks: LanTransportCallbacks) {
@@ -69,10 +69,10 @@ export class LanTransport {
     return this.peerConnected;
   }
 
-  async hostRoom(mode: GameMode): Promise<void> {
+  async hostRoom(): Promise<void> {
     this.isHost = true;
     await this.openSignalingSocket();
-    this.sendSignal({ type: 'create-room', mode });
+    this.sendSignal({ type: 'create-room' });
   }
 
   async joinRoom(code: string, role: GuestRole): Promise<void> {
@@ -135,12 +135,12 @@ export class LanTransport {
 
   private async handleSignal(msg: ServerSignalMessage): Promise<void> {
     if (msg.type === 'room-created') {
-      this.callbacks.onRoomCreated?.(msg.code, msg.mode);
+      this.callbacks.onRoomCreated?.(msg.code);
     } else if (msg.type === 'joined') {
       this.peerConnected = true;
       this.updateChannel('ws-relay');
       this.startPingLoop();
-      this.callbacks.onJoined?.(msg.code, msg.mode, msg.role);
+      this.callbacks.onJoined?.(msg.code, msg.role);
     } else if (msg.type === 'peer-joined') {
       this.peerConnected = true;
       this.updateChannel('ws-relay');
@@ -161,15 +161,18 @@ export class LanTransport {
     } else if (msg.type === 'rtc-answer') {
       if (this.pc) {
         await this.pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
+        await this.flushPendingRemoteIce();
       }
     } else if (msg.type === 'rtc-ice') {
-      if (this.pc) {
-        try {
-          const cand = JSON.parse(msg.candidate) as RTCIceCandidateInit;
+      try {
+        const cand = JSON.parse(msg.candidate) as RTCIceCandidateInit;
+        if (this.pc && this.pc.remoteDescription) {
           await this.pc.addIceCandidate(cand);
-        } catch {
-          // Ignore stale ICE candidates
+        } else {
+          this.pendingRemoteIce.push(cand);
         }
+      } catch {
+        // Ignore stale or malformed ICE candidates
       }
     } else if (msg.type === 'relay') {
       this.handleIncomingPacket(msg.packet);
@@ -178,7 +181,9 @@ export class LanTransport {
 
   private createPeerConnection(): RTCPeerConnection | null {
     if (typeof RTCPeerConnection === 'undefined') return null;
-    this.teardownRtc();
+    if (this.dc || this.pc) {
+      this.teardownRtc();
+    }
     // Empty iceServers favors direct zero-hop local LAN host candidates
     const pc = new RTCPeerConnection({ iceServers: [] });
     pc.onicecandidate = (ev) => {
@@ -222,7 +227,7 @@ export class LanTransport {
     const pc = this.createPeerConnection();
     if (!pc) return;
     try {
-      const dc = pc.createDataChannel('chroma-lan', {
+      const dc = pc.createDataChannel('chroma-court-lan', {
         ordered: false,
         maxRetransmits: 0,
       });
@@ -245,6 +250,7 @@ export class LanTransport {
         this.attachDataChannel(ev.channel);
       };
       await pc.setRemoteDescription({ type: 'offer', sdp });
+      await this.flushPendingRemoteIce();
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       if (answer.sdp) {
@@ -286,7 +292,21 @@ export class LanTransport {
     }
   }
 
+  private async flushPendingRemoteIce(): Promise<void> {
+    if (!this.pc || !this.pc.remoteDescription || this.pendingRemoteIce.length === 0) return;
+    const queued = this.pendingRemoteIce.splice(0, this.pendingRemoteIce.length);
+    for (const cand of queued) {
+      if (!this.pc) break;
+      try {
+        await this.pc.addIceCandidate(cand);
+      } catch {
+        // Ignore stale ICE candidate
+      }
+    }
+  }
+
   private teardownRtc(): void {
+    this.pendingRemoteIce = [];
     if (this.dc) {
       this.dc.close();
       this.dc = null;

@@ -1,4 +1,4 @@
-import { clamp } from '../game/physics/tetherMath';
+import { clamp } from '../game/physics/GravityField';
 
 /**
  * Converts mobile device gyroscope tilt (DeviceOrientationEvent beta/gamma)

@@ -13,8 +13,8 @@ export interface PhonePadOptions {
 }
 
 /**
- * Full-screen Tactile Mobile Gamepad + Gyroscope controller for Player 2.
- * Joins a LAN room via QR code in 1 second and streams inputs over WebRTC P2P / WS relay.
+ * Full-screen Tactile Mobile Gamepad + Gyroscope controller for Player 2 (Fuchsia).
+ * Joins a LAN Gravity Tennis room via QR code in 1 second and streams inputs over WebRTC P2P / WS relay.
  */
 export class PhoneGamepadView {
   private readonly root: HTMLElement;
@@ -26,8 +26,8 @@ export class PhoneGamepadView {
   private readonly gyro = new GyroInput();
   private readonly transport: LanTransport;
   private stickVec = { x: 0, y: 0 };
-  private dashPressed = false;
-  private snapPressed = false;
+  private smashPressed = false;
+  private wavePressed = false;
   private stickPointerId: number | null = null;
   private stickOrigin = { x: 0, y: 0 };
 
@@ -37,14 +37,22 @@ export class PhoneGamepadView {
   private hasUserGesture = false;
   private channel: TransportChannel = 'none';
   private rttMs: number | null = null;
+  private ballInZone = false;
+  private waveReady = 1;
+  private scoreText = '0 : 0';
 
   private statusEl!: HTMLElement;
   private channelEl!: HTMLElement;
   private latencyEl!: HTMLElement;
-  private tensionFillEl!: HTMLElement;
+  private waveBarFillEl!: HTMLElement;
   private scoreEl!: HTMLElement;
   private knobEl!: HTMLElement;
   private gyroBtn!: HTMLButtonElement;
+  private smashBtn!: HTMLButtonElement;
+  private smashSubEl!: HTMLElement;
+  private waveBtn!: HTMLButtonElement;
+  private waveSubEl!: HTMLElement;
+  private waveProgressEl!: HTMLElement;
 
   constructor(options: PhonePadOptions) {
     this.root = options.root;
@@ -100,7 +108,9 @@ export class PhoneGamepadView {
           <div class="pad-header-top">
             <div class="pad-title">${t(loc, 'padTitle')} · ${this.roomCode}</div>
             <div class="pad-header-controls">
-              <button type="button" class="btn btn--compact" data-pad-gyro>${t(loc, 'padGyroOff')}</button>
+              <button type="button" class="btn btn--compact" data-pad-gyro>${
+                this.gyro.isEnabled() ? t(loc, 'padGyroOn') : t(loc, 'padGyroOff')
+              }</button>
               <button type="button" class="btn btn--compact" data-pad-lang>${loc.toUpperCase()}</button>
               <button type="button" class="btn btn--compact" data-pad-exit aria-label="Exit">✕</button>
             </div>
@@ -109,12 +119,12 @@ export class PhoneGamepadView {
             <span class="badge badge--lime" data-pad-status></span>
             <span class="badge" data-pad-channel></span>
             <span class="badge" data-pad-rtt>--</span>
-            <span class="badge badge--lime" data-pad-score>P2</span>
+            <span class="badge badge--fuchsia" data-pad-score>${this.scoreText}</span>
           </div>
         </div>
 
-        <div class="pad-tension-bar">
-          <div class="pad-tension-fill" data-pad-tension></div>
+        <div class="pad-tension-bar" aria-label="Wave charge">
+          <div class="pad-tension-fill" data-pad-wave-bar></div>
         </div>
 
         <div class="pad-body">
@@ -126,8 +136,15 @@ export class PhoneGamepadView {
           </div>
 
           <div class="pad-triggers">
-            <button type="button" class="pad-btn pad-btn--dash" data-btn-dash>${t(loc, 'padDash')}</button>
-            <button type="button" class="pad-btn pad-btn--snap" data-btn-snap>${t(loc, 'padSnap')}</button>
+            <button type="button" class="pad-btn pad-btn--smash" data-btn-smash>
+              <span class="pad-btn-main">${t(loc, 'padSmash')}</span>
+              <span class="pad-btn-sub" data-smash-sub></span>
+            </button>
+            <button type="button" class="pad-btn pad-btn--wave" data-btn-wave>
+              <span class="pad-btn-fill" data-wave-progress></span>
+              <span class="pad-btn-main">${t(loc, 'padWave')}</span>
+              <span class="pad-btn-sub" data-wave-sub>${t(loc, 'padWaveReady')}</span>
+            </button>
           </div>
         </div>
       </div>
@@ -136,10 +153,15 @@ export class PhoneGamepadView {
     this.statusEl = this.root.querySelector('[data-pad-status]') as HTMLElement;
     this.channelEl = this.root.querySelector('[data-pad-channel]') as HTMLElement;
     this.latencyEl = this.root.querySelector('[data-pad-rtt]') as HTMLElement;
-    this.tensionFillEl = this.root.querySelector('[data-pad-tension]') as HTMLElement;
+    this.waveBarFillEl = this.root.querySelector('[data-pad-wave-bar]') as HTMLElement;
     this.scoreEl = this.root.querySelector('[data-pad-score]') as HTMLElement;
     this.knobEl = this.root.querySelector('[data-stick-knob]') as HTMLElement;
     this.gyroBtn = this.root.querySelector('[data-pad-gyro]') as HTMLButtonElement;
+    this.smashBtn = this.root.querySelector('[data-btn-smash]') as HTMLButtonElement;
+    this.smashSubEl = this.root.querySelector('[data-smash-sub]') as HTMLElement;
+    this.waveBtn = this.root.querySelector('[data-btn-wave]') as HTMLButtonElement;
+    this.waveSubEl = this.root.querySelector('[data-wave-sub]') as HTMLElement;
+    this.waveProgressEl = this.root.querySelector('[data-wave-progress]') as HTMLElement;
 
     this.root.querySelector('[data-pad-shell]')?.addEventListener(
       'pointerdown',
@@ -157,6 +179,7 @@ export class PhoneGamepadView {
     });
 
     this.gyroBtn.addEventListener('click', async () => {
+      this.hasUserGesture = true;
       if (!this.gyro.isSupported()) {
         this.gyroBtn.textContent = t(this.locale, 'padGyroUnsupported');
         return;
@@ -174,15 +197,17 @@ export class PhoneGamepadView {
     });
 
     this.bindStick(this.root.querySelector('[data-stick-zone]') as HTMLElement);
-    this.bindTrigger(this.root.querySelector('[data-btn-dash]') as HTMLButtonElement, 'dash');
-    this.bindTrigger(this.root.querySelector('[data-btn-snap]') as HTMLButtonElement, 'snap');
+    this.bindTrigger(this.smashBtn, 'smash');
+    this.bindTrigger(this.waveBtn, 'wave');
     this.updateStatusUi();
+    this.updateLiveIndicators();
   }
 
   private bindStick(zone: HTMLElement): void {
     const maxDist = 56;
     zone.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      this.hasUserGesture = true;
       zone.setPointerCapture(e.pointerId);
       this.stickPointerId = e.pointerId;
       const rect = zone.getBoundingClientRect();
@@ -223,19 +248,20 @@ export class PhoneGamepadView {
     };
   }
 
-  private bindTrigger(btn: HTMLButtonElement, kind: 'dash' | 'snap'): void {
+  private bindTrigger(btn: HTMLButtonElement, kind: 'smash' | 'wave'): void {
     const down = (e: PointerEvent) => {
       e.preventDefault();
+      this.hasUserGesture = true;
       btn.setPointerCapture(e.pointerId);
       btn.classList.add('pad-btn--active');
-      if (kind === 'dash') this.dashPressed = true;
-      else this.snapPressed = true;
-      this.vibrate(kind === 'snap' ? 32 : 18);
+      if (kind === 'smash') this.smashPressed = true;
+      else this.wavePressed = true;
+      this.vibrate(kind === 'wave' ? 32 : this.ballInZone ? 26 : 16);
     };
     const up = () => {
       btn.classList.remove('pad-btn--active');
-      if (kind === 'dash') this.dashPressed = false;
-      else this.snapPressed = false;
+      if (kind === 'smash') this.smashPressed = false;
+      else this.wavePressed = false;
     };
     btn.addEventListener('pointerdown', down);
     btn.addEventListener('pointerup', up);
@@ -249,8 +275,8 @@ export class PhoneGamepadView {
     const input: PlayerInput = {
       moveX: useStick ? this.stickVec.x : gyroVec.x,
       moveY: useStick ? this.stickVec.y : gyroVec.y,
-      dash: this.dashPressed,
-      snap: this.snapPressed,
+      smash: this.smashPressed,
+      wave: this.wavePressed,
     };
     this.transport.sendPacket({
       t: 'in',
@@ -262,15 +288,47 @@ export class PhoneGamepadView {
 
   private handlePacket(pkt: WirePacket): void {
     if (pkt.t === 'pad-hud') {
-      if (this.tensionFillEl) {
-        this.tensionFillEl.style.width = `${Math.round(pkt.tension * 100)}%`;
-      }
-      if (this.scoreEl) {
-        this.scoreEl.textContent = pkt.scoreText;
-      }
+      const enteredZone = pkt.ballInZone && !this.ballInZone;
+      this.ballInZone = pkt.ballInZone;
+      this.waveReady = Math.max(0, Math.min(1, pkt.waveReady));
+      this.scoreText = pkt.scoreText;
+
+      this.updateLiveIndicators();
+
       if (pkt.hitPulse) {
-        this.vibrate(40);
+        this.vibrate(42);
+      } else if (enteredZone) {
+        this.vibrate(14);
       }
+    }
+  }
+
+  private updateLiveIndicators(): void {
+    const pct = Math.round(this.waveReady * 100);
+    const isWaveReady = this.waveReady >= 0.99;
+
+    if (this.waveBarFillEl) {
+      this.waveBarFillEl.style.width = `${pct}%`;
+      this.waveBarFillEl.classList.toggle('pad-tension-fill--zone', this.ballInZone);
+    }
+    if (this.scoreEl) {
+      this.scoreEl.textContent = this.scoreText;
+    }
+    if (this.smashBtn) {
+      this.smashBtn.classList.toggle('pad-btn--in-zone', this.ballInZone);
+    }
+    if (this.smashSubEl) {
+      this.smashSubEl.textContent = this.ballInZone ? t(this.locale, 'padInZone') : '';
+    }
+    if (this.waveBtn) {
+      this.waveBtn.classList.toggle('pad-btn--wave-ready', isWaveReady);
+      this.waveBtn.classList.toggle('pad-btn--wave-charging', !isWaveReady);
+    }
+    if (this.waveProgressEl) {
+      this.waveProgressEl.style.width = `${pct}%`;
+    }
+    if (this.waveSubEl) {
+      this.waveSubEl.textContent = isWaveReady ? t(this.locale, 'padWaveReady') : `${pct}%`;
     }
   }
 
