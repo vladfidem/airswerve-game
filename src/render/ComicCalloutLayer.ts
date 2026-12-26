@@ -5,7 +5,7 @@ export interface ScreenProjector {
 }
 
 /**
- * Renders Spider-Verse comic text callouts ("SNAP!", "OVERDRIVE!", "SLICED!")
+ * Renders Spider-Verse comic text callouts ("SMASH!", "PERFECT!", "WAVE!", "CLASH!", "GOAL!")
  * projected onto screen coordinates above the WebGPU canvas.
  */
 export class ComicCalloutLayer {
