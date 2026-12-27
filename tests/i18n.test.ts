@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { COMIC_CALLOUTS, getAvailableLocales, t, type MessageKey } from '../src/i18n/messages';
+import {
+  COMIC_CALLOUTS,
+  calloutText,
+  getAvailableLocales,
+  t,
+  type ComicCalloutKey,
+  type MessageKey,
+} from '../src/i18n/messages';
 
 describe('i18n message resources — CHROMA COURT', () => {
   it('provides non-empty copy for every key across uk and en locales', () => {
     const locales = getAvailableLocales();
     expect(locales).toEqual(['uk', 'en']);
 
-    const sampleKeys: MessageKey[] = [
+    const requiredKeys: MessageKey[] = [
       'appTitle',
       'appSubtitle',
       'ruleMoveSmash',
@@ -18,6 +25,18 @@ describe('i18n message resources — CHROMA COURT', () => {
       'playBot',
       'playLocal',
       'playLanHost',
+      'howToPlayBtn',
+      'howToPlayTitle',
+      'controlsMouseTip',
+      'controlsTouchTip',
+      'settingsBtn',
+      'settingsTitle',
+      'languageLabel',
+      'soundLabel',
+      'closeBtn',
+      'lanQrScreenTab',
+      'lanQrPadTab',
+      'lanScanScreenHint',
       'padSmash',
       'padWave',
       'hudCyan',
@@ -27,20 +46,35 @@ describe('i18n message resources — CHROMA COURT', () => {
     ];
 
     for (const locale of locales) {
-      for (const key of sampleKeys) {
+      for (const key of requiredKeys) {
         expect(t(locale, key).trim().length).toBeGreaterThan(0);
       }
       expect(t(locale, 'appTitle')).toBe('CHROMA COURT');
     }
   });
 
-  it('keeps iconic Spider-Verse Gravity Tennis comic callouts crisp and uppercase', () => {
-    expect(COMIC_CALLOUTS.serve).toBe('SERVE!');
-    expect(COMIC_CALLOUTS.smash).toBe('SMASH!');
-    expect(COMIC_CALLOUTS.perfect).toBe('PERFECT!');
-    expect(COMIC_CALLOUTS.wave).toBe('WAVE!');
-    expect(COMIC_CALLOUTS.clash).toBe('CLASH!');
-    expect(COMIC_CALLOUTS.overdrive).toBe('OVERDRIVE!');
-    expect(COMIC_CALLOUTS.goal).toBe('GOAL!');
+  it('localizes comic callouts and primary action buttons cleanly into Ukrainian', () => {
+    const calloutKeys = Object.keys(COMIC_CALLOUTS) as ComicCalloutKey[];
+    for (const key of calloutKeys) {
+      expect(calloutText('en', key).trim().length).toBeGreaterThan(0);
+      expect(calloutText('uk', key).trim().length).toBeGreaterThan(0);
+    }
+
+    expect(calloutText('en', 'smash')).toBe('SMASH!');
+    expect(calloutText('uk', 'serve')).toBe('ПОДАЧА!');
+    expect(calloutText('uk', 'smash')).toBe('СМЕШ!');
+    expect(calloutText('uk', 'perfect')).toBe('ІДЕАЛ!');
+    expect(calloutText('uk', 'wave')).toBe('ХВИЛЯ!');
+    expect(calloutText('uk', 'curve')).toBe('ВИГИН!');
+    expect(calloutText('uk', 'clash')).toBe('РЕЗОНАНС!');
+    expect(calloutText('uk', 'overdrive')).toBe('ФОРСАЖ!');
+    expect(calloutText('uk', 'ace')).toBe('ЕЙС!');
+    expect(calloutText('uk', 'goal')).toBe('ГОЛ!');
+    expect(calloutText('uk', 'matchPoint')).toBe('МАТЧБОЛ!');
+
+    expect(t('uk', 'padSmash')).toBe('СМЕШ');
+    expect(t('uk', 'padWave')).toBe('ХВИЛЯ');
+    expect(t('uk', 'hudWaveReady')).toBe('ХВИЛЯ ГОТОВА');
+    expect(t('uk', 'playLocal')).toBe('Удвох на 1 ПК');
   });
 });

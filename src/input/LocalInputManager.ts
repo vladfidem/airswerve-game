@@ -1,4 +1,5 @@
 import type { PlayerInput } from '../game/types';
+import { screenDirToWorld, type CourtOrientation } from './orientationMath';
 
 /**
  * Captures keyboard (WASD + Arrows) and HTML5 Gamepad API inputs for Solo or Local 2P Gravity Tennis.
@@ -32,7 +33,38 @@ export class LocalInputManager {
     window.addEventListener('blur', this.onBlur);
   }
 
-  readPlayer1(allowArrowAliases = false): PlayerInput {
+  hasMovementInput(allowArrowAliases = false): boolean {
+    if (
+      this.pressed.has('KeyA') ||
+      this.pressed.has('KeyD') ||
+      this.pressed.has('KeyW') ||
+      this.pressed.has('KeyS')
+    ) {
+      return true;
+    }
+    if (
+      allowArrowAliases &&
+      (this.pressed.has('ArrowLeft') ||
+        this.pressed.has('ArrowRight') ||
+        this.pressed.has('ArrowUp') ||
+        this.pressed.has('ArrowDown'))
+    ) {
+      return true;
+    }
+    const pad = navigator.getGamepads?.()?.[0];
+    if (pad) {
+      const deadzone = 0.18;
+      if (Math.abs(pad.axes[0] ?? 0) > deadzone || Math.abs(pad.axes[1] ?? 0) > deadzone) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  readPlayer1(
+    allowArrowAliases = false,
+    orientation: CourtOrientation = 'horizontal',
+  ): PlayerInput {
     let x = 0;
     let y = 0;
     if (this.pressed.has('KeyA') || (allowArrowAliases && this.pressed.has('ArrowLeft'))) x -= 1;
@@ -48,7 +80,14 @@ export class LocalInputManager {
       this.pressed.has('KeyE') ||
       (allowArrowAliases && (this.pressed.has('ShiftRight') || this.pressed.has('KeyK')));
 
-    return this.mergeGamepad(0, { moveX: x, moveY: y, smash, wave });
+    const raw = this.mergeGamepad(0, { moveX: x, moveY: y, smash, wave });
+    const worldDir = screenDirToWorld(raw.moveX, raw.moveY, orientation);
+    return {
+      moveX: worldDir.x,
+      moveY: worldDir.y,
+      smash: raw.smash,
+      wave: raw.wave,
+    };
   }
 
   readPlayer2(): PlayerInput {
