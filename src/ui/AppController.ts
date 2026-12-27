@@ -25,11 +25,19 @@ import {
   type TransportChannel,
 } from '../net/LanTransport';
 import { normalizeRoomCode, type GuestRole, type WirePacket } from '../net/SignalingProtocol';
+import {
+  ARENA_THEMES,
+  getThemeById,
+  isThemeUnlocked,
+  type ArenaTheme,
+  type ThemeId,
+} from '../game/themes';
+import { PlayerProfile } from '../profile/PlayerProfile';
 import { detectDefaultLocale, t, type Locale } from '../i18n/messages';
 import { PhoneGamepadView } from './PhoneGamepadView';
 
 type UiView = 'lobby' | 'lan-host' | 'lan-join' | 'playing' | 'pad';
-type ActiveModal = 'none' | 'how-to-play' | 'settings';
+type ActiveModal = 'none' | 'how-to-play' | 'settings' | 'themes';
 
 export class AppController {
   private readonly stageEl: HTMLElement;
@@ -42,6 +50,7 @@ export class AppController {
   private readonly juice = new JuiceState();
   private readonly audio = new SynthwaveAudio();
   private readonly input = new LocalInputManager();
+  private readonly profile = new PlayerProfile();
   private pointer: PointerInput | null = null;
   private readonly bot = new BotController(1, 'pro');
 
@@ -53,6 +62,12 @@ export class AppController {
   private lastHelpDevice: DeviceProfile = 'desktop';
   private localMenuOpen = false;
   private modalReturnToPause = false;
+
+  // Rematch & unlock progression state
+  private localRematchReady = false;
+  private remoteRematchReady = false;
+  private recordedVictory = false;
+  private newlyUnlockedThemes: ThemeId[] = [];
 
   // On-screen mobile thumb button states
   private touchSmash = false;
@@ -151,11 +166,13 @@ export class AppController {
       this.renderer = await ChromaRenderer.create(this.stageEl);
       this.renderer.setLocalSide(0);
       this.renderer.resize();
+      this.applyActiveTheme();
       this.pointer = new PointerInput(this.stageEl, (cx, cy) =>
         this.renderer ? this.renderer.unprojectToCourt(cx, cy) : null,
       );
     } catch {
       this.renderer = null;
+      this.applyThemeCss(getThemeById(this.profile.getSnapshot().selectedThemeId));
     }
     this.callouts = new ComicCalloutLayer(this.calloutEl);
 
@@ -333,8 +350,19 @@ export class AppController {
     if (this.view === 'playing') {
       this.updateLiveHud(snapshot);
       if (snapshot.status !== this.lastHudStatus) {
+        const prev = this.lastHudStatus;
         this.lastHudStatus = snapshot.status;
-        if (snapshot.status === 'victory' || snapshot.status === 'paused') {
+        if (snapshot.status === 'victory') {
+          this.handleVictoryReached(snapshot);
+          this.renderUi();
+        } else if (snapshot.status === 'paused') {
+          this.renderUi();
+        } else if (prev === 'victory' && snapshot.status === 'serve') {
+          // Guest auto-resets when host triggers synchronous rematch
+          this.localRematchReady = false;
+          this.remoteRematchReady = false;
+          this.recordedVictory = false;
+          this.newlyUnlockedThemes = [];
           this.renderUi();
         }
       }
@@ -393,6 +421,37 @@ export class AppController {
     }
   }
 
+  private applyThemeCss(theme: ArenaTheme): void {
+    const root = document.documentElement.style;
+    root.setProperty('--void-velvet', theme.css.velvet);
+    root.setProperty('--ink-slab', theme.css.inkSlab);
+    root.setProperty('--volt-cyan', theme.css.p1);
+    root.setProperty('--acid-fuchsia', theme.css.p2);
+    root.setProperty('--toxic-lime', theme.css.accent);
+    root.setProperty('--paper-cream', theme.css.cream);
+  }
+
+  private applyActiveTheme(): void {
+    const theme = getThemeById(this.profile.getSnapshot().selectedThemeId);
+    this.applyThemeCss(theme);
+    this.renderer?.setTheme(theme);
+  }
+
+  private handleVictoryReached(snap: GameSnapshot): void {
+    if (this.recordedVictory) return;
+    this.recordedVictory = true;
+    const localSide = this.playMode === 'lan-client' ? 1 : 0;
+    const won = snap.winner === localSide;
+    const vsMasterAi = this.playMode === 'bot' && this.aiDifficulty === 'acid';
+    const { newlyUnlocked } = this.profile.recordMatchOutcome({
+      won,
+      vsMasterAi,
+      maxBallSpeed: snap.stats.maxBallSpeed,
+      longestRally: snap.stats.longestRally,
+    });
+    this.newlyUnlockedThemes = newlyUnlocked;
+  }
+
   private startMatch(playMode: PlayMode): void {
     this.audio.unlock();
     this.playMode = playMode;
@@ -400,6 +459,10 @@ export class AppController {
     this.activeModal = 'none';
     this.localMenuOpen = false;
     this.modalReturnToPause = false;
+    this.localRematchReady = false;
+    this.remoteRematchReady = false;
+    this.recordedVictory = false;
+    this.newlyUnlockedThemes = [];
     this.touchSmash = false;
     this.touchWave = false;
     this.pointer?.resetTriggers();
@@ -483,6 +546,13 @@ export class AppController {
       onPacket: (pkt: WirePacket) => {
         if (pkt.t === 'in') {
           this.remoteP2Input = pkt.input;
+        } else if (pkt.t === 'rematch-vote') {
+          this.remoteRematchReady = pkt.ready;
+          if (this.localRematchReady && this.remoteRematchReady) {
+            this.startMatch('lan-host');
+          } else if (this.view === 'playing') {
+            this.renderUi();
+          }
         }
       },
       onError: (reason) => {
@@ -538,6 +608,11 @@ export class AppController {
           if (pkt.events.length > 0) {
             this.juice.ingest(pkt.events);
             this.audio.ingestEvents(pkt.events);
+          }
+        } else if (pkt.t === 'rematch-vote') {
+          this.remoteRematchReady = pkt.ready;
+          if (this.view === 'playing') {
+            this.renderUi();
           }
         }
       },
@@ -613,6 +688,49 @@ export class AppController {
 
             <div class="modal-actions">
               <button type="button" class="btn btn--lime" data-act="close-modal">${t(loc, 'closeBtn')}</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (this.activeModal === 'themes') {
+      const snap = this.profile.getSnapshot();
+      const cardsHtml = ARENA_THEMES.map((theme) => {
+        const unlocked = isThemeUnlocked(theme.id, snap);
+        const equipped = snap.selectedThemeId === theme.id;
+        const classes = [
+          'theme-card',
+          equipped ? 'theme-card--active' : '',
+          !unlocked ? 'theme-card--locked' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        const statusText = equipped
+          ? t(loc, 'themeEquipped')
+          : unlocked
+            ? ''
+            : `${t(loc, 'themeLocked')} · ${t(loc, theme.unlockKey)}`;
+        return `
+          <button type="button" class="${classes}" data-theme-id="${theme.id}" ${!unlocked ? 'disabled' : ''}>
+            <div class="theme-swatches">
+              <span class="theme-dot" style="background:${theme.css.p1};"></span>
+              <span class="theme-dot" style="background:${theme.css.p2};"></span>
+              <span class="theme-dot" style="background:${theme.css.accent};"></span>
+            </div>
+            <div class="theme-name">${t(loc, theme.nameKey)}</div>
+            <div class="theme-meta">${statusText || t(loc, theme.unlockKey)}</div>
+          </button>
+        `;
+      }).join('');
+
+      return `
+        <div class="center-modal" data-modal-backdrop>
+          <div class="halftone-panel modal-card modal-card--wide" role="dialog" aria-modal="true" aria-label="${t(loc, 'themesTitle')}">
+            <h2 class="modal-title" style="color:var(--acid-fuchsia);">${t(loc, 'themesTitle')}</h2>
+            <div class="themes-grid">${cardsHtml}</div>
+            <div class="modal-actions">
+              <button type="button" class="btn btn--cyan" data-act="close-modal">${t(loc, 'closeBtn')}</button>
             </div>
           </div>
         </div>
@@ -707,6 +825,7 @@ export class AppController {
           </section>
 
           <div class="lobby-utility-row">
+            <button type="button" class="btn btn--compact" data-act="open-themes">🎨 ${t(loc, 'themesBtn')}</button>
             <button type="button" class="btn btn--compact" data-act="open-help">? ${t(loc, 'howToPlayBtn')}</button>
             <button type="button" class="btn btn--compact" data-act="open-settings">⚙ ${t(loc, 'settingsBtn')}</button>
           </div>
@@ -741,6 +860,10 @@ export class AppController {
     this.uiRoot.querySelector('[data-act="lan-join"]')?.addEventListener('click', () => {
       this.view = 'lan-join';
       this.lanError = '';
+      this.renderUi();
+    });
+    this.uiRoot.querySelector('[data-act="open-themes"]')?.addEventListener('click', () => {
+      this.activeModal = 'themes';
       this.renderUi();
     });
     this.uiRoot.querySelector('[data-act="open-help"]')?.addEventListener('click', () => {
@@ -940,11 +1063,30 @@ export class AppController {
       const p1Won = snap.winner === 0;
       const title = p1Won ? t(loc, 'victoryP1') : t(loc, 'victoryP2');
       const titleColor = p1Won ? 'var(--volt-cyan)' : 'var(--acid-fuchsia)';
+      const isOnline =
+        (this.playMode === 'lan-host' || this.playMode === 'lan-client') && this.lanPeerConnected;
+      const localSide = this.playMode === 'lan-client' ? 1 : 0;
+      const unlockNames = this.newlyUnlockedThemes
+        .map((id) => t(loc, getThemeById(id).nameKey))
+        .join(', ');
+
+      const rematchBannerHtml =
+        isOnline && this.localRematchReady && !this.remoteRematchReady
+          ? `<div class="rematch-banner">${t(loc, 'rematchWaiting')}</div>`
+          : isOnline && this.remoteRematchReady && !this.localRematchReady
+            ? `<div class="rematch-banner rematch-banner--ready">${t(loc, 'rematchRivalReady')}</div>`
+            : '';
+
+      const unlockHtml =
+        this.newlyUnlockedThemes.length > 0
+          ? `<div class="unlock-banner">★ ${t(loc, 'themeUnlockedBanner')}: ${unlockNames}</div>`
+          : '';
 
       overlayHtml = `
         <div class="center-modal">
           <div class="halftone-panel modal-card">
             <h2 class="modal-title" style="color:${titleColor};">${title}</h2>
+            ${unlockHtml}
             <div class="modal-stats">
               <div class="modal-stat-box">
                 <span class="hud-metric-label">${t(loc, 'scoreLabel')}</span>
@@ -952,15 +1094,20 @@ export class AppController {
               </div>
               <div class="modal-stat-box">
                 <span class="hud-metric-label">${t(loc, 'maxSpeedLabel')}</span>
-                <span class="modal-stat-val" style="color:var(--toxic-lime);">${snap.maxRallySpeed.toFixed(1)}x</span>
+                <span class="modal-stat-val" style="color:var(--toxic-lime);">${snap.stats.maxBallSpeed.toFixed(1)}x</span>
+              </div>
+              <div class="modal-stat-box">
+                <span class="hud-metric-label">${t(loc, 'statPerfects')}</span>
+                <span class="modal-stat-val" style="color:var(--volt-cyan);">${snap.stats.perfects[localSide]}</span>
+              </div>
+              <div class="modal-stat-box">
+                <span class="hud-metric-label">${t(loc, 'statLongestRally')}</span>
+                <span class="modal-stat-val" style="color:var(--acid-fuchsia);">${snap.stats.longestRally}</span>
               </div>
             </div>
+            ${rematchBannerHtml}
             <div class="modal-actions">
-              ${
-                this.playMode !== 'lan-client'
-                  ? `<button type="button" class="btn btn--lime" data-act="restart">${t(loc, 'playAgain')}</button>`
-                  : ''
-              }
+              <button type="button" class="btn btn--lime" data-act="restart" ${isOnline && this.localRematchReady ? 'disabled' : ''}>${t(loc, 'playAgain')}</button>
               <button type="button" class="btn btn--fuchsia" data-act="menu">${t(loc, 'backToLobby')}</button>
             </div>
           </div>
@@ -1060,10 +1207,30 @@ export class AppController {
       this.renderUi();
     });
     this.uiRoot.querySelector('[data-act="restart"]')?.addEventListener('click', () => {
+      const isOnlineVictory =
+        (this.playMode === 'lan-host' || this.playMode === 'lan-client') &&
+        this.lanPeerConnected &&
+        this.lastHudStatus === 'victory';
+
+      if (isOnlineVictory) {
+        this.localRematchReady = true;
+        this.lan?.sendPacket({ t: 'rematch-vote', ready: true });
+        if (this.playMode === 'lan-host' && this.remoteRematchReady) {
+          this.startMatch('lan-host');
+        } else {
+          this.renderUi();
+        }
+        return;
+      }
+
       this.startMatch(this.playMode);
     });
     this.uiRoot.querySelector('[data-act="menu"]')?.addEventListener('click', () => {
       this.returnToLobby();
+    });
+    this.uiRoot.querySelector('[data-act="open-themes"]')?.addEventListener('click', () => {
+      this.activeModal = 'themes';
+      this.renderUi();
     });
     this.uiRoot.querySelector('[data-act="open-help"]')?.addEventListener('click', () => {
       this.modalReturnToPause = true;
@@ -1128,6 +1295,15 @@ export class AppController {
       this.locale = this.locale === 'uk' ? 'en' : 'uk';
       document.documentElement.lang = this.locale;
       this.renderUi();
+    });
+    this.uiRoot.querySelectorAll<HTMLButtonElement>('[data-theme-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.themeId as ThemeId;
+        if (this.profile.selectTheme(id)) {
+          this.applyActiveTheme();
+          this.renderUi();
+        }
+      });
     });
     this.uiRoot.querySelector('[data-act="toggle-audio"]')?.addEventListener('click', () => {
       this.audio.unlock();
