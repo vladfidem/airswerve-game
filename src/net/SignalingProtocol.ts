@@ -2,14 +2,20 @@ import type { GameEvent, GameSnapshot, PlayerInput } from '../game/types';
 
 export type GuestRole = 'pad' | 'screen';
 
+export interface PeerPlayerInfo {
+  id?: string;
+  nickname: string;
+  elo: number;
+}
+
 export interface SignalPeer {
   id: string;
   send(payload: string): void;
 }
 
 export type ClientSignalMessage =
-  | { type: 'create-room' }
-  | { type: 'join-room'; code: string; role: GuestRole }
+  | { type: 'create-room'; player?: PeerPlayerInfo }
+  | { type: 'join-room'; code: string; role: GuestRole; player?: PeerPlayerInfo }
   | { type: 'rtc-offer'; sdp: string }
   | { type: 'rtc-answer'; sdp: string }
   | { type: 'rtc-ice'; candidate: string }
@@ -17,8 +23,19 @@ export type ClientSignalMessage =
 
 export type ServerSignalMessage =
   | { type: 'room-created'; code: string }
-  | { type: 'joined'; code: string; role: GuestRole }
-  | { type: 'peer-joined'; role: GuestRole }
+  | {
+      type: 'joined';
+      code: string;
+      role: GuestRole;
+      matchToken?: string;
+      opponent?: PeerPlayerInfo;
+    }
+  | {
+      type: 'peer-joined';
+      role: GuestRole;
+      matchToken?: string;
+      opponent?: PeerPlayerInfo;
+    }
   | { type: 'peer-left' }
   | { type: 'error'; reason: 'not-found' | 'room-full' | 'invalid-code' }
   | { type: 'rtc-offer'; sdp: string }
@@ -40,12 +57,37 @@ export type WirePacket =
     }
   | { t: 'ping'; ts: number }
   | { t: 'pong'; ts: number }
-  | { t: 'rematch-vote'; ready: boolean };
+  | { t: 'rematch-vote'; ready: boolean }
+  | {
+      t: 'elo-update';
+      matchId: string;
+      winnerElo: number;
+      loserElo: number;
+      winnerDelta: number;
+      loserDelta: number;
+      winnerId?: string;
+      loserId?: string;
+    };
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
+function createMatchToken(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export function generateRoomCode(): string {
   let code = '';
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(4);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < 4; i++) {
+      code += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+    }
+    return code;
+  }
   for (let i = 0; i < 4; i++) {
     code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
   }
@@ -61,15 +103,18 @@ export function normalizeRoomCode(raw: string): string | null {
 interface RoomRecord {
   code: string;
   host: SignalPeer;
+  hostPlayer?: PeerPlayerInfo;
   guest: SignalPeer | null;
   guestRole: GuestRole | null;
+  guestPlayer?: PeerPlayerInfo;
+  matchToken?: string;
 }
 
 export class LanRoomRegistry {
   private readonly rooms = new Map<string, RoomRecord>();
   private readonly peerToRoom = new Map<string, string>();
 
-  createRoom(host: SignalPeer): string {
+  createRoom(host: SignalPeer, hostPlayer?: PeerPlayerInfo): string {
     this.disconnect(host.id);
     let code = generateRoomCode();
     while (this.rooms.has(code)) {
@@ -78,6 +123,7 @@ export class LanRoomRegistry {
     this.rooms.set(code, {
       code,
       host,
+      hostPlayer,
       guest: null,
       guestRole: null,
     });
@@ -90,7 +136,8 @@ export class LanRoomRegistry {
     rawCode: string,
     guest: SignalPeer,
     role: GuestRole,
-  ): { ok: true; code: string } | { ok: false; reason: 'not-found' | 'room-full' | 'invalid-code' } {
+    guestPlayer?: PeerPlayerInfo,
+  ): { ok: true; code: string; matchToken: string } | { ok: false; reason: 'not-found' | 'room-full' | 'invalid-code' } {
     const code = normalizeRoomCode(rawCode);
     if (!code) {
       this.sendJson(guest, { type: 'error', reason: 'invalid-code' });
@@ -107,13 +154,27 @@ export class LanRoomRegistry {
     }
 
     this.disconnect(guest.id);
+    const matchToken = createMatchToken();
     room.guest = guest;
     room.guestRole = role;
+    room.guestPlayer = guestPlayer;
+    room.matchToken = matchToken;
     this.peerToRoom.set(guest.id, code);
 
-    this.sendJson(guest, { type: 'joined', code, role });
-    this.sendJson(room.host, { type: 'peer-joined', role });
-    return { ok: true, code };
+    this.sendJson(guest, {
+      type: 'joined',
+      code,
+      role,
+      matchToken,
+      ...(room.hostPlayer ? { opponent: room.hostPlayer } : {}),
+    });
+    this.sendJson(room.host, {
+      type: 'peer-joined',
+      role,
+      matchToken,
+      ...(guestPlayer ? { opponent: guestPlayer } : {}),
+    });
+    return { ok: true, code, matchToken };
   }
 
   forwardToPartner(senderId: string, msg: ServerSignalMessage): boolean {

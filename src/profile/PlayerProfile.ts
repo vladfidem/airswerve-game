@@ -14,6 +14,7 @@ export interface StorageLike {
 export interface PlayerProfileData extends ProfileProgress {
   id: string;
   nickname: string;
+  elo: number;
   losses: number;
   winStreak: number;
   bestStreak: number;
@@ -28,6 +29,15 @@ export interface MatchOutcome {
 }
 
 const STORAGE_KEY = 'chroma-court:profile:v1';
+const DEFAULT_ELO = 1000;
+const MIN_ELO = 100;
+
+function normalizeElo(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return DEFAULT_ELO;
+  }
+  return Math.max(MIN_ELO, Math.round(raw));
+}
 
 function createPlayerId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -51,6 +61,7 @@ function createInitialProfile(): PlayerProfileData {
   return {
     id: createPlayerId(),
     nickname: '',
+    elo: DEFAULT_ELO,
     matchesPlayed: 0,
     wins: 0,
     losses: 0,
@@ -88,6 +99,7 @@ export class PlayerProfile {
       const merged: PlayerProfileData = {
         id: typeof parsed.id === 'string' && parsed.id.length > 0 ? parsed.id : base.id,
         nickname: typeof parsed.nickname === 'string' ? parsed.nickname.slice(0, 16) : '',
+        elo: normalizeElo(parsed.elo),
         matchesPlayed: Math.max(0, Number(parsed.matchesPlayed) || 0),
         wins: Math.max(0, Number(parsed.wins) || 0),
         losses: Math.max(0, Number(parsed.losses) || 0),
@@ -121,9 +133,21 @@ export class PlayerProfile {
     return { ...this.data };
   }
 
+  getDisplayName(): string {
+    const trimmed = this.data.nickname.trim();
+    if (trimmed.length > 0) return trimmed;
+    return `Chroma-${this.data.id.slice(0, 4).toUpperCase()}`;
+  }
+
   setNickname(rawName: string): void {
     const cleaned = rawName.trim().slice(0, 16);
     this.data.nickname = cleaned;
+    this.save();
+  }
+
+  setElo(elo: number): void {
+    if (!Number.isFinite(elo)) return;
+    this.data.elo = Math.max(MIN_ELO, Math.round(elo));
     this.save();
   }
 

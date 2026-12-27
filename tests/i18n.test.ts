@@ -25,6 +25,27 @@ describe('i18n message resources — CHROMA COURT', () => {
       'playBot',
       'playLocal',
       'playLanHost',
+      'playLanJoin',
+      'playQuickMatch',
+      'mmTitle',
+      'mmSearching',
+      'mmWarmupBtn',
+      'mmCancelBtn',
+      'mmWarmupPill',
+      'mmFoundTitle',
+      'mmAcceptBtn',
+      'mmDeclineBtn',
+      'lbBtn',
+      'lbTitle',
+      'lbColRank',
+      'lbColPlayer',
+      'lbColElo',
+      'lbColWL',
+      'lbColBest',
+      'lbEmpty',
+      'lbOffline',
+      'profileEditName',
+      'profileSaveName',
       'howToPlayBtn',
       'howToPlayTitle',
       'controlsMouseTip',
@@ -91,5 +112,16 @@ describe('i18n message resources — CHROMA COURT', () => {
     expect(t('uk', 'statLongestRally')).toBe('СЕРІЯ УДАРІВ');
     expect(t('en', 'statLongestRally')).toBe('HIT STREAK');
     expect(t('uk', 'themeUnlockRally8')).toBe('Серія з 8+ відбивань');
+    expect(t('uk', 'playQuickMatch')).toBe('Швидкий матч');
+    expect(t('en', 'playQuickMatch')).toBe('Quick Match');
+    expect(t('uk', 'mmWarmupBtn')).toBe('Розім’ятися проти AI');
+    expect(t('en', 'mmWarmupBtn')).toBe('Warm up vs AI');
+    expect(t('uk', 'mmFoundTitle')).toBe('СУПЕРНИКА ЗНАЙДЕНО!');
+    expect(t('en', 'mmFoundTitle')).toBe('MATCH FOUND!');
+    expect(t('uk', 'lbTitle')).toBe('ТАБЛИЦЯ ЛІДЕРІВ');
+    expect(t('en', 'lbTitle')).toBe('LEADERBOARD');
+    expect(t('uk', 'playLanHost')).toBe('Онлайн-кімната');
+    expect(t('en', 'playLanHost')).toBe('Online Room');
+    expect(t('uk', 'lanTransportWs')).toBe('WS-ретранслятор');
   });
 });

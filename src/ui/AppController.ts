@@ -24,7 +24,21 @@ import {
   type LanInfo,
   type TransportChannel,
 } from '../net/LanTransport';
-import { normalizeRoomCode, type GuestRole, type WirePacket } from '../net/SignalingProtocol';
+import {
+  normalizeRoomCode,
+  type GuestRole,
+  type PeerPlayerInfo,
+  type WirePacket,
+} from '../net/SignalingProtocol';
+import {
+  MatchmakingClient,
+  type MatchmakingOpponent,
+} from '../net/MatchmakingClient';
+import {
+  fetchLeaderboard,
+  submitMatchResult,
+  type LeaderboardResponse,
+} from '../net/LeaderboardClient';
 import {
   ARENA_THEMES,
   getThemeById,
@@ -36,8 +50,42 @@ import { PlayerProfile } from '../profile/PlayerProfile';
 import { detectDefaultLocale, t, type Locale } from '../i18n/messages';
 import { PhoneGamepadView } from './PhoneGamepadView';
 
-type UiView = 'lobby' | 'lan-host' | 'lan-join' | 'playing' | 'pad';
-type ActiveModal = 'none' | 'how-to-play' | 'settings' | 'themes';
+type UiView = 'lobby' | 'matchmaking' | 'lan-host' | 'lan-join' | 'playing' | 'pad';
+type ActiveModal = 'none' | 'how-to-play' | 'settings' | 'themes' | 'leaderboard';
+
+interface MatchOfferState {
+  matchId: string;
+  opponent: MatchmakingOpponent;
+  expiresAtMs: number;
+  expiresInSec: number;
+  accepted: boolean;
+}
+
+interface EloDisplayState {
+  matchId: string;
+  newElo: number;
+  delta: number;
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatElapsed(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function formatEloDelta(delta: number): string {
+  return delta >= 0 ? `+${delta}` : `${delta}`;
+}
 
 export class AppController {
   private readonly stageEl: HTMLElement;
@@ -62,6 +110,14 @@ export class AppController {
   private lastHelpDevice: DeviceProfile = 'desktop';
   private localMenuOpen = false;
   private modalReturnToPause = false;
+  private editingLobbyName = false;
+  private lbNameSaved = false;
+
+  // Leaderboard modal state
+  private lbLoading = false;
+  private lbError = false;
+  private lbData: LeaderboardResponse | null = null;
+  private lbFetchSeq = 0;
 
   // Rematch & unlock progression state
   private localRematchReady = false;
@@ -73,7 +129,18 @@ export class AppController {
   private touchSmash = false;
   private touchWave = false;
 
-  // LAN session state
+  // Matchmaking state
+  private mm: MatchmakingClient | null = null;
+  private mmWaitingCount = 1;
+  private mmStartedAtMs = 0;
+  private mmWarmupActive = false;
+  private mmConnecting = false;
+  private mmOffline = false;
+  private mmNotice = '';
+  private mmOffer: MatchOfferState | null = null;
+  private mmTickTimer: number | null = null;
+
+  // Online room / Elo state
   private lan: LanTransport | null = null;
   private lanInfo: LanInfo | null = null;
   private roomCode = '';
@@ -83,6 +150,14 @@ export class AppController {
   private lanChannel: TransportChannel = 'none';
   private lanRttMs: number | null = null;
   private lanError = '';
+  private autoStartOnPeerJoin = false;
+  private currentMatchId: string | null = null;
+  private matchToken: string | null = null;
+  private matchRound = 1;
+  private remoteOpponent: PeerPlayerInfo | null = null;
+  private readonly submittedMatchIds = new Set<string>();
+  private eloSyncing = false;
+  private lastEloResult: EloDisplayState | null = null;
   private remoteP2Input: PlayerInput = { ...ZERO_INPUT };
   private remoteSnapshot: GameSnapshot | null = null;
   private netSendAccum = 0;
@@ -122,6 +197,14 @@ export class AppController {
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
     if (e.code === 'Escape') {
+      if (this.mmOffer) {
+        return;
+      }
+      if (this.editingLobbyName) {
+        this.editingLobbyName = false;
+        this.renderUi();
+        return;
+      }
       if (this.activeModal !== 'none') {
         this.activeModal = 'none';
         if (this.modalReturnToPause) {
@@ -204,6 +287,28 @@ export class AppController {
     this.rafId = requestAnimationFrame(this.frameLoop);
   }
 
+  private getLocalPeerInfo(): PeerPlayerInfo {
+    const snap = this.profile.getSnapshot();
+    return {
+      id: snap.id,
+      nickname: this.profile.getDisplayName(),
+      elo: snap.elo,
+    };
+  }
+
+  private getActiveMatchResultId(): string | null {
+    const base = this.currentMatchId ?? this.matchToken;
+    if (!base) return null;
+    return this.matchRound > 1 ? `${base}-r${this.matchRound}` : base;
+  }
+
+  private isRankedOnlineMatch(): boolean {
+    if (this.playMode !== 'lan-host' && this.playMode !== 'lan-client') return false;
+    if (this.lanGuestRole === 'pad') return false;
+    const localId = this.profile.getSnapshot().id;
+    return Boolean(localId && this.remoteOpponent?.id && this.getActiveMatchResultId());
+  }
+
   private getCurrentOrientation(): CourtOrientation {
     if (this.renderer) {
       return this.renderer.getOrientation();
@@ -257,7 +362,7 @@ export class AppController {
     const kb = this.input.readPlayer1(true, orientation);
     const playerPos = snapshot.players[localSide];
     const ptr =
-      this.pointer && !this.localMenuOpen && snapshot.status !== 'paused'
+      this.pointer && !this.localMenuOpen && !this.mmOffer && snapshot.status !== 'paused'
         ? this.pointer.readPointer({ x: playerPos.x, y: playerPos.y }, orientation)
         : { hasTarget: false, moveX: 0, moveY: 0, smash: false, wave: false };
 
@@ -278,14 +383,14 @@ export class AppController {
     let snapshot: GameSnapshot;
 
     if (this.playMode === 'lan-client' && this.view === 'playing') {
-      // Guest device (vertical phone OR horizontal laptop) streams P2 input & renders host snapshot
       snapshot = this.remoteSnapshot ?? this.sim.getSnapshot();
       this.netSendAccum += dt;
       if (this.netSendAccum >= 1 / 60) {
         this.netSendAccum = 0;
-        const p2Inp = this.localMenuOpen
-          ? ZERO_INPUT
-          : this.readLocalSinglePlayerInput(snapshot, 1);
+        const p2Inp =
+          this.localMenuOpen || this.mmOffer
+            ? ZERO_INPUT
+            : this.readLocalSinglePlayerInput(snapshot, 1);
         this.lan?.sendPacket({
           t: 'in',
           input: p2Inp,
@@ -294,7 +399,6 @@ export class AppController {
         });
       }
     } else {
-      // Local / Bot / LAN Host authoritative 120 Hz fixed-timestep simulation
       if (!simFrozen) {
         this.simAccum += dt;
         const fixedDt = ARENA_CONFIG.fixedDt;
@@ -327,7 +431,6 @@ export class AppController {
 
       snapshot = this.sim.getSnapshot();
 
-      // Stream state to LAN guest (vertical phone screen, 2nd laptop, or pad) at 60 Hz
       if (this.playMode === 'lan-host' && this.lan?.isPeerConnected()) {
         this.netSendAccum += dt;
         if (this.netSendAccum >= 1 / 60) {
@@ -358,11 +461,15 @@ export class AppController {
         } else if (snapshot.status === 'paused') {
           this.renderUi();
         } else if (prev === 'victory' && snapshot.status === 'serve') {
-          // Guest auto-resets when host triggers synchronous rematch
           this.localRematchReady = false;
           this.remoteRematchReady = false;
           this.recordedVictory = false;
           this.newlyUnlockedThemes = [];
+          this.lastEloResult = null;
+          this.eloSyncing = false;
+          if (this.playMode === 'lan-client') {
+            this.matchRound += 1;
+          }
           this.renderUi();
         }
       }
@@ -372,7 +479,7 @@ export class AppController {
   };
 
   private resolveInputs(): [PlayerInput, PlayerInput] {
-    if (this.view !== 'playing' || this.activeModal !== 'none') {
+    if (this.view !== 'playing' || this.activeModal !== 'none' || this.mmOffer) {
       return [ZERO_INPUT, ZERO_INPUT];
     }
     const snap = this.sim.getSnapshot();
@@ -450,10 +557,86 @@ export class AppController {
       longestRally: snap.stats.longestRally,
     });
     this.newlyUnlockedThemes = newlyUnlocked;
+
+    if (this.isRankedOnlineMatch()) {
+      if (this.playMode === 'lan-host') {
+        void this.submitHostMatchResult(snap);
+      } else if (this.playMode === 'lan-client') {
+        this.eloSyncing = true;
+      }
+    }
   }
 
-  private startMatch(playMode: PlayMode): void {
+  private async submitHostMatchResult(snap: GameSnapshot): Promise<void> {
+    const matchId = this.getActiveMatchResultId();
+    const opp = this.remoteOpponent;
+    if (!matchId || !opp?.id || this.submittedMatchIds.has(matchId)) return;
+
+    const hostSnap = this.profile.getSnapshot();
+    const hostInfo = { id: hostSnap.id, nickname: this.profile.getDisplayName() };
+    const guestInfo = { id: opp.id, nickname: opp.nickname };
+    const hostWon = snap.winner === 0;
+    const winner = hostWon ? hostInfo : guestInfo;
+    const loser = hostWon ? guestInfo : hostInfo;
+    const winnerScore = hostWon ? snap.score[0] : snap.score[1];
+    const loserScore = hostWon ? snap.score[1] : snap.score[0];
+
+    this.submittedMatchIds.add(matchId);
+    this.eloSyncing = true;
+    this.renderUi();
+
+    const res = await submitMatchResult({
+      matchId,
+      roomCode: this.roomCode || undefined,
+      winner,
+      loser,
+      winnerScore,
+      loserScore,
+      maxSpeed: snap.stats.maxBallSpeed,
+      longestRally: snap.stats.longestRally,
+    });
+
+    this.eloSyncing = false;
+    if (!res.ok) {
+      if (this.view === 'playing') {
+        this.renderUi();
+      }
+      return;
+    }
+
+    const newHostElo = hostWon ? res.data.winnerElo : res.data.loserElo;
+    const hostDelta = hostWon ? res.data.winnerDelta : res.data.loserDelta;
+    this.profile.setElo(newHostElo);
+    this.lastEloResult = {
+      matchId,
+      newElo: newHostElo,
+      delta: hostDelta,
+    };
+
+    this.lan?.sendPacket({
+      t: 'elo-update',
+      matchId,
+      winnerElo: res.data.winnerElo,
+      loserElo: res.data.loserElo,
+      winnerDelta: res.data.winnerDelta,
+      loserDelta: res.data.loserDelta,
+      winnerId: winner.id,
+      loserId: loser.id,
+    });
+
+    if (this.view === 'playing') {
+      this.renderUi();
+    }
+  }
+
+  private startMatch(
+    playMode: PlayMode,
+    options?: { preserveMatchmaking?: boolean; isRematch?: boolean },
+  ): void {
     this.audio.unlock();
+    if (!options?.preserveMatchmaking && (this.mm || this.mmWarmupActive)) {
+      this.closeMatchmaking();
+    }
     this.playMode = playMode;
     this.view = 'playing';
     this.activeModal = 'none';
@@ -463,6 +646,11 @@ export class AppController {
     this.remoteRematchReady = false;
     this.recordedVictory = false;
     this.newlyUnlockedThemes = [];
+    this.lastEloResult = null;
+    this.eloSyncing = false;
+    if (options?.isRematch && playMode === 'lan-host') {
+      this.matchRound += 1;
+    }
     this.touchSmash = false;
     this.touchWave = false;
     this.pointer?.resetTriggers();
@@ -477,13 +665,17 @@ export class AppController {
   }
 
   private returnToLobby(): void {
+    this.closeMatchmaking();
     this.closeLan();
     this.view = 'lobby';
     this.activeModal = 'none';
+    this.editingLobbyName = false;
     this.localMenuOpen = false;
     this.modalReturnToPause = false;
     this.playMode = 'bot';
     this.remoteSnapshot = null;
+    this.lastEloResult = null;
+    this.eloSyncing = false;
     this.touchSmash = false;
     this.touchWave = false;
     this.pointer?.resetTriggers();
@@ -495,6 +687,243 @@ export class AppController {
     this.renderUi();
   }
 
+  // ---- Quick Matchmaking ----
+
+  private ensureMmTickTimer(): void {
+    if (this.mmTickTimer !== null) return;
+    this.mmTickTimer = window.setInterval(() => {
+      if (!this.mm && !this.mmOffer) {
+        this.stopMmTickTimer();
+        return;
+      }
+      this.updateMatchmakingTimersDom();
+    }, 250);
+  }
+
+  private stopMmTickTimer(): void {
+    if (this.mmTickTimer !== null) {
+      clearInterval(this.mmTickTimer);
+      this.mmTickTimer = null;
+    }
+  }
+
+  private updateMatchmakingTimersDom(): void {
+    const elapsedText = formatElapsed(Date.now() - this.mmStartedAtMs);
+    const elapsedEl = this.uiRoot.querySelector('[data-mm-elapsed]');
+    if (elapsedEl) elapsedEl.textContent = elapsedText;
+
+    const pillTimeEl = this.uiRoot.querySelector('[data-mm-pill-time]');
+    if (pillTimeEl) pillTimeEl.textContent = elapsedText;
+
+    if (this.mmOffer) {
+      const remainingMs = Math.max(0, this.mmOffer.expiresAtMs - Date.now());
+      const remainingSec = Math.ceil(remainingMs / 1000);
+      const pct =
+        this.mmOffer.expiresInSec > 0
+          ? Math.max(0, Math.min(100, (remainingMs / (this.mmOffer.expiresInSec * 1000)) * 100))
+          : 0;
+      const cdEl = this.uiRoot.querySelector('[data-mm-countdown]');
+      if (cdEl) cdEl.textContent = `${remainingSec}${t(this.locale, 'mmExpiresIn')}`;
+      const fillEl = this.uiRoot.querySelector('[data-mm-countdown-fill]') as HTMLElement | null;
+      if (fillEl) fillEl.style.width = `${pct.toFixed(1)}%`;
+    }
+  }
+
+  private closeMatchmaking(): void {
+    this.stopMmTickTimer();
+    if (this.mm) {
+      try {
+        this.mm.leaveQueue();
+      } catch {
+        // Ignore if socket already closed
+      }
+      this.mm.dispose();
+      this.mm = null;
+    }
+    this.mmWarmupActive = false;
+    this.mmConnecting = false;
+    this.mmOffline = false;
+    this.mmOffer = null;
+    this.mmNotice = '';
+  }
+
+  private async openQuickMatch(): Promise<void> {
+    this.audio.unlock();
+    this.closeLan();
+    this.closeMatchmaking();
+
+    this.view = 'matchmaking';
+    this.activeModal = 'none';
+    this.mmStartedAtMs = Date.now();
+    this.mmWaitingCount = 1;
+    this.mmNotice = '';
+    this.mmOffline = false;
+    this.mmConnecting = false;
+    this.mmWarmupActive = false;
+    this.mmOffer = null;
+    this.ensureMmTickTimer();
+
+    const snap = this.profile.getSnapshot();
+    const client = new MatchmakingClient({
+      onQueueStatus: (waitingCount) => {
+        this.mmWaitingCount = Math.max(1, waitingCount);
+        const countEl = this.uiRoot.querySelector('[data-mm-waiting]');
+        if (countEl) {
+          countEl.textContent = String(this.mmWaitingCount);
+        } else if (this.view === 'matchmaking') {
+          this.renderUi();
+        }
+      },
+      onMatchFound: (msg) => {
+        if (this.mmWarmupActive && this.view === 'playing') {
+          this.sim.setPaused(true);
+          this.pointer?.resetTriggers();
+          this.touchSmash = false;
+          this.touchWave = false;
+        }
+        this.mmNotice = '';
+        this.mmOffer = {
+          matchId: msg.matchId,
+          opponent: msg.opponent,
+          expiresInSec: Math.max(1, msg.expiresInSec),
+          expiresAtMs: Date.now() + Math.max(1, msg.expiresInSec) * 1000,
+          accepted: false,
+        };
+        this.audio.unlock();
+        this.ensureMmTickTimer();
+        this.renderUi();
+      },
+      onMatchAccepted: () => {
+        if (this.mmOffer) {
+          this.renderUi();
+        }
+      },
+      onMatchReady: (msg) => {
+        this.handleMatchReady(msg);
+      },
+      onMatchCancelled: (msg) => {
+        const wasWarmup = this.mmWarmupActive;
+        this.mmOffer = null;
+        if (msg.reason === 'declined') {
+          this.mmNotice = t(this.locale, 'mmCancelledDeclined');
+        } else if (msg.reason === 'timeout') {
+          this.mmNotice = t(this.locale, 'mmCancelledTimeout');
+        } else {
+          this.mmNotice = t(this.locale, 'mmCancelledOpponentLeft');
+        }
+
+        if (msg.requeued) {
+          if (wasWarmup && this.view === 'playing') {
+            this.sim.setPaused(false);
+          }
+          this.renderUi();
+        } else {
+          this.closeMatchmaking();
+          if (wasWarmup && this.view === 'playing') {
+            this.sim.setPaused(false);
+            this.renderUi();
+          } else {
+            this.view = 'matchmaking';
+            this.renderUi();
+          }
+        }
+      },
+      onError: () => {
+        this.mmOffline = true;
+        this.mmNotice = t(this.locale, 'mmOffline');
+        if (this.view === 'matchmaking') {
+          this.renderUi();
+        }
+      },
+      onClose: () => {
+        if (!this.mmConnecting && this.view === 'matchmaking' && !this.mmOffline) {
+          this.mmOffline = true;
+          this.mmNotice = t(this.locale, 'mmOffline');
+          this.renderUi();
+        }
+      },
+    });
+    this.mm = client;
+    this.renderUi();
+
+    try {
+      await client.joinQueue({
+        playerId: snap.id,
+        nickname: this.profile.getDisplayName(),
+        elo: snap.elo,
+      });
+      if (
+        this.mm === client &&
+        this.view === 'matchmaking' &&
+        !this.mmOffline &&
+        !this.uiRoot.querySelector('[data-act="mm-warmup"]')
+      ) {
+        this.renderUi();
+      }
+    } catch {
+      if (this.mm === client) {
+        this.mmOffline = true;
+        this.mmNotice = t(this.locale, 'mmOffline');
+        this.renderUi();
+      }
+    }
+  }
+
+  private handleMatchReady(msg: {
+    matchId: string;
+    roomCode: string;
+    role: 'host' | 'guest';
+    opponent: MatchmakingOpponent;
+  }): void {
+    this.mmOffer = null;
+    this.mmWarmupActive = false;
+    this.mmConnecting = true;
+    this.mmNotice = '';
+    this.stopMmTickTimer();
+
+    if (this.mm) {
+      this.mm.dispose();
+      this.mm = null;
+    }
+
+    this.currentMatchId = msg.matchId;
+    this.matchRound = 1;
+    this.matchToken = null;
+    this.remoteOpponent = {
+      nickname: msg.opponent.nickname,
+      elo: msg.opponent.elo,
+    };
+    this.lastEloResult = null;
+    this.eloSyncing = false;
+    this.view = 'matchmaking';
+    this.renderUi();
+
+    if (msg.role === 'host') {
+      void this.startMatchedHost(msg.roomCode);
+    } else {
+      this.startLanJoin(msg.roomCode, 'screen', { preserveMatchMeta: true });
+    }
+  }
+
+  private async startMatchedHost(roomCode: string): Promise<void> {
+    this.closeLan();
+    this.playMode = 'lan-host';
+    this.roomCode = roomCode;
+    this.lanQrRole = 'screen';
+    this.autoStartOnPeerJoin = true;
+    this.lan = this.createHostTransport();
+
+    try {
+      await this.lan.hostRoom(roomCode, this.getLocalPeerInfo());
+    } catch {
+      this.autoStartOnPeerJoin = false;
+      this.mmConnecting = false;
+      this.mmOffline = true;
+      this.mmNotice = t(this.locale, 'lanDisconnected');
+      this.renderUi();
+    }
+  }
+
   private closeLan(): void {
     this.lan?.dispose();
     this.lan = null;
@@ -504,25 +933,38 @@ export class AppController {
     this.lanRttMs = null;
     this.roomCode = '';
     this.lanError = '';
+    this.autoStartOnPeerJoin = false;
+    this.currentMatchId = null;
+    this.matchToken = null;
+    this.matchRound = 1;
+    this.remoteOpponent = null;
+    this.lastEloResult = null;
+    this.eloSyncing = false;
   }
 
-  private async openLanHost(): Promise<void> {
-    this.audio.unlock();
-    this.closeLan();
-    this.view = 'lan-host';
-    this.activeModal = 'none';
-    this.playMode = 'lan-host';
-    this.lanQrRole = 'screen';
-    this.renderUi();
-
-    this.lan = new LanTransport({
+  private createHostTransport(): LanTransport {
+    return new LanTransport({
       onRoomCreated: (code) => {
         this.roomCode = code;
-        void this.renderLanHostPanel();
+        if (this.view === 'lan-host') {
+          void this.renderLanHostPanel();
+        }
       },
-      onPeerJoined: (role) => {
+      onPeerJoined: (role, matchToken, opponent) => {
         this.lanPeerConnected = true;
         this.lanGuestRole = role;
+        if (matchToken) {
+          this.matchToken = matchToken;
+        }
+        if (opponent) {
+          this.remoteOpponent = opponent;
+        }
+        if (this.autoStartOnPeerJoin && role === 'screen') {
+          this.autoStartOnPeerJoin = false;
+          this.mmConnecting = false;
+          this.startMatch('lan-host');
+          return;
+        }
         if (this.view === 'lan-host') {
           void this.renderLanHostPanel();
         }
@@ -532,6 +974,8 @@ export class AppController {
         this.lanGuestRole = null;
         if (this.view === 'lan-host') {
           void this.renderLanHostPanel();
+        } else if (this.view === 'playing' && this.playMode === 'lan-host') {
+          this.renderUi();
         }
       },
       onTransportChange: (ch) => {
@@ -549,7 +993,7 @@ export class AppController {
         } else if (pkt.t === 'rematch-vote') {
           this.remoteRematchReady = pkt.ready;
           if (this.localRematchReady && this.remoteRematchReady) {
-            this.startMatch('lan-host');
+            this.startMatch('lan-host', { isRematch: true });
           } else if (this.view === 'playing') {
             this.renderUi();
           }
@@ -562,37 +1006,73 @@ export class AppController {
         }
       },
     });
+  }
+
+  private async openLanHost(): Promise<void> {
+    this.audio.unlock();
+    this.closeMatchmaking();
+    this.closeLan();
+    this.view = 'lan-host';
+    this.activeModal = 'none';
+    this.playMode = 'lan-host';
+    this.lanQrRole = 'screen';
+    this.renderUi();
+
+    this.lan = this.createHostTransport();
 
     try {
-      await this.lan.hostRoom();
+      await this.lan.hostRoom(undefined, this.getLocalPeerInfo());
     } catch {
       this.lanError = t(this.locale, 'lanDisconnected');
       void this.renderLanHostPanel();
     }
   }
 
-  private startLanJoin(code: string, role: GuestRole): void {
+  private startLanJoin(
+    code: string,
+    role: GuestRole,
+    options?: { preserveMatchMeta?: boolean },
+  ): void {
     this.audio.unlock();
     if (role === 'pad') {
       this.enterPhonePad(code);
       return;
     }
 
+    const savedMatchId = options?.preserveMatchMeta ? this.currentMatchId : null;
+    const savedOpponent = options?.preserveMatchMeta ? this.remoteOpponent : null;
     this.closeLan();
+    this.currentMatchId = savedMatchId;
+    this.remoteOpponent = savedOpponent;
     this.roomCode = code;
     this.playMode = 'lan-client';
-    this.view = 'lan-join';
+    this.view = options?.preserveMatchMeta ? 'matchmaking' : 'lan-join';
     this.activeModal = 'none';
     this.lanError = '';
     this.renderer?.setLocalSide(1);
     this.renderUi();
 
     this.lan = new LanTransport({
-      onJoined: () => {
+      onJoined: (_joinedCode, _joinedRole, matchToken, opponent) => {
         this.lanPeerConnected = true;
+        this.mmConnecting = false;
+        if (matchToken) {
+          this.matchToken = matchToken;
+        }
+        if (opponent) {
+          this.remoteOpponent = opponent;
+        }
         this.view = 'playing';
         this.localMenuOpen = false;
+        this.localRematchReady = false;
+        this.remoteRematchReady = false;
+        this.recordedVictory = false;
+        this.newlyUnlockedThemes = [];
+        this.lastEloResult = null;
+        this.eloSyncing = false;
         this.lastHudStatus = 'serve';
+        this.juice.reset();
+        this.callouts.clear();
         this.renderer?.setLocalSide(1);
         this.renderUi();
       },
@@ -614,28 +1094,249 @@ export class AppController {
           if (this.view === 'playing') {
             this.renderUi();
           }
+        } else if (pkt.t === 'elo-update') {
+          const localId = this.profile.getSnapshot().id;
+          const isWinner = pkt.winnerId
+            ? pkt.winnerId === localId
+            : (this.remoteSnapshot?.winner ?? null) === 1;
+          const newElo = isWinner ? pkt.winnerElo : pkt.loserElo;
+          const delta = isWinner ? pkt.winnerDelta : pkt.loserDelta;
+          this.profile.setElo(newElo);
+          this.eloSyncing = false;
+          this.lastEloResult = {
+            matchId: pkt.matchId,
+            newElo,
+            delta,
+          };
+          if (this.view === 'playing') {
+            this.renderUi();
+          }
         }
       },
       onPeerLeft: () => {
         this.lanPeerConnected = false;
+        this.mmConnecting = false;
         this.lanError = t(this.locale, 'lanDisconnected');
         this.view = 'lan-join';
         this.renderUi();
       },
       onError: () => {
+        this.mmConnecting = false;
         this.lanError = t(this.locale, 'lanInvalidCode');
+        this.view = 'lan-join';
         this.renderUi();
       },
     });
 
-    void this.lan.joinRoom(code, 'screen').catch(() => {
+    void this.lan.joinRoom(code, 'screen', this.getLocalPeerInfo()).catch(() => {
+      this.mmConnecting = false;
       this.lanError = t(this.locale, 'lanDisconnected');
+      this.view = 'lan-join';
       this.renderUi();
     });
   }
 
+  // ---- Leaderboard ----
+
+  private async openLeaderboard(): Promise<void> {
+    this.activeModal = 'leaderboard';
+    this.lbNameSaved = false;
+    this.renderUi();
+    await this.loadLeaderboard();
+  }
+
+  private async loadLeaderboard(): Promise<void> {
+    const seq = ++this.lbFetchSeq;
+    this.lbLoading = true;
+    this.lbError = false;
+    if (this.activeModal === 'leaderboard') {
+      this.renderUi();
+    }
+
+    const res = await fetchLeaderboard(this.profile.getSnapshot().id);
+    if (seq !== this.lbFetchSeq) return;
+
+    this.lbLoading = false;
+    if (res.ok) {
+      this.lbData = res.data;
+      this.lbError = false;
+    } else {
+      this.lbError = true;
+    }
+    if (this.activeModal === 'leaderboard') {
+      this.renderUi();
+    }
+  }
+
+  // ---- Rendering ----
+
+  private renderMatchOfferHtml(): string {
+    if (!this.mmOffer) return '';
+    const loc = this.locale;
+    const offer = this.mmOffer;
+    const remainingMs = Math.max(0, offer.expiresAtMs - Date.now());
+    const remainingSec = Math.ceil(remainingMs / 1000);
+    const pct = Math.max(0, Math.min(100, (remainingMs / (offer.expiresInSec * 1000)) * 100));
+
+    return `
+      <div class="center-modal">
+        <div class="halftone-panel modal-card match-found-card" role="dialog" aria-modal="true" aria-label="${t(loc, 'mmFoundTitle')}">
+          <h2 class="modal-title" style="color:var(--toxic-lime);">${t(loc, 'mmFoundTitle')}</h2>
+
+          <div class="match-opponent-box">
+            <span class="hud-metric-label">${t(loc, 'mmOpponentLabel')}</span>
+            <div class="match-opponent-name">${escapeHtml(offer.opponent.nickname)}</div>
+            <span class="player-badge-elo">${t(loc, 'profileEloLabel')} ${offer.opponent.elo}</span>
+          </div>
+
+          <div class="match-countdown-wrap">
+            <div class="match-countdown-num" data-mm-countdown>${remainingSec}${t(loc, 'mmExpiresIn')}</div>
+            <div class="match-countdown-bar">
+              <span class="match-countdown-fill" data-mm-countdown-fill style="width:${pct.toFixed(1)}%;"></span>
+            </div>
+          </div>
+
+          ${
+            offer.accepted
+              ? `<div class="rematch-banner rematch-banner--ready">${t(loc, 'mmAcceptedWaiting')}</div>`
+              : ''
+          }
+
+          <div class="modal-actions">
+            <button type="button" class="btn btn--lime" data-act="mm-accept" ${offer.accepted ? 'disabled' : ''}>${t(loc, 'mmAcceptBtn')}</button>
+            <button type="button" class="btn btn--fuchsia" data-act="mm-decline">${t(loc, 'mmDeclineBtn')}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderWarmupPillHtml(): string {
+    if (!this.mmWarmupActive || !this.mm || this.mmOffer) return '';
+    const loc = this.locale;
+    return `
+      <div class="mm-hud-pill" data-hud="mm-pill">
+        <span class="mm-hud-dot"></span>
+        <span class="mm-hud-text">${t(loc, 'mmWarmupPill')} · <span data-mm-pill-time>${formatElapsed(Date.now() - this.mmStartedAtMs)}</span></span>
+        <button type="button" class="mm-hud-cancel" data-act="mm-cancel">${t(loc, 'mmCancelBtn')}</button>
+      </div>
+    `;
+  }
+
   private renderModalHtml(): string {
     const loc = this.locale;
+
+    if (this.activeModal === 'leaderboard') {
+      const snap = this.profile.getSnapshot();
+      const displayName = this.profile.getDisplayName();
+      let bodyHtml = '';
+
+      if (this.lbLoading) {
+        bodyHtml = `<div class="lb-state-box">${t(loc, 'lbLoading')}</div>`;
+      } else if (this.lbError) {
+        bodyHtml = `
+          <div class="lb-state-box">
+            <span>${t(loc, 'lbOffline')}</span>
+            <button type="button" class="btn btn--cyan btn--compact" data-act="lb-retry">${t(loc, 'lbRetry')}</button>
+          </div>
+        `;
+      } else if (!this.lbData || this.lbData.entries.length === 0) {
+        bodyHtml = `<div class="lb-state-box">${t(loc, 'lbEmpty')}</div>`;
+      } else {
+        const selfInTop = this.lbData.entries.some((e) => e.id === snap.id);
+        const rowsHtml = this.lbData.entries
+          .map((e) => {
+            const isSelf = e.id === snap.id;
+            const rankClass =
+              e.rank === 1
+                ? 'lb-row--top1'
+                : e.rank === 2
+                  ? 'lb-row--top2'
+                  : e.rank === 3
+                    ? 'lb-row--top3'
+                    : '';
+            const classes = [rankClass, isSelf ? 'lb-row--self' : ''].filter(Boolean).join(' ');
+            return `
+              <tr class="${classes}">
+                <td>#${e.rank}</td>
+                <td class="lb-name-cell">${escapeHtml(e.nickname)}${isSelf ? `<span class="lb-you-tag">${t(loc, 'lbYouBadge')}</span>` : ''}</td>
+                <td class="lb-col-num lb-elo-val">${e.elo}</td>
+                <td class="lb-col-num">${e.wins}/${e.losses}</td>
+                <td class="lb-col-num lb-col-hide-sm">${e.bestSpeed.toFixed(1)}x / ${e.bestRally}</td>
+              </tr>
+            `;
+          })
+          .join('');
+
+        const selfFooter =
+          !selfInTop && this.lbData.self
+            ? `
+              <div class="lb-self-footer">
+                <span><strong>${t(loc, 'lbYourRank')}:</strong> #${this.lbData.self.rank} · ${escapeHtml(this.lbData.self.nickname)}</span>
+                <span class="lb-elo-val">${this.lbData.self.elo} ${t(loc, 'profileEloLabel')} · ${this.lbData.self.wins}/${this.lbData.self.losses}</span>
+              </div>
+            `
+            : !selfInTop
+              ? `
+              <div class="lb-self-footer">
+                <span><strong>${t(loc, 'lbYourRank')}:</strong> ${t(loc, 'lbUnranked')}</span>
+                <span class="lb-elo-val">${snap.elo} ${t(loc, 'profileEloLabel')}</span>
+              </div>
+            `
+              : '';
+
+        bodyHtml = `
+          <div class="lb-table-wrap">
+            <table class="lb-table">
+              <thead>
+                <tr>
+                  <th>${t(loc, 'lbColRank')}</th>
+                  <th>${t(loc, 'lbColPlayer')}</th>
+                  <th class="lb-col-num">${t(loc, 'lbColElo')}</th>
+                  <th class="lb-col-num">${t(loc, 'lbColWL')}</th>
+                  <th class="lb-col-num lb-col-hide-sm">${t(loc, 'lbColBest')}</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+          ${selfFooter}
+        `;
+      }
+
+      return `
+        <div class="center-modal" data-modal-backdrop>
+          <div class="halftone-panel modal-card lb-modal-card" role="dialog" aria-modal="true" aria-label="${t(loc, 'lbTitle')}">
+            <div class="lb-header">
+              <h2 class="modal-title" style="color:var(--toxic-lime);text-align:left;font-size:1.55rem;">${t(loc, 'lbTitle')}</h2>
+              <span class="lb-subtitle">${t(loc, 'lbSubtitle')}</span>
+            </div>
+
+            <form class="lb-editor" data-lb-name-form>
+              <label for="lb-nickname-input" class="hud-metric-label">${t(loc, 'lbNicknameLabel')}</label>
+              <input
+                id="lb-nickname-input"
+                type="text"
+                maxlength="16"
+                class="inline-name-input"
+                value="${escapeHtml(displayName)}"
+                placeholder="${t(loc, 'profileNamePlaceholder')}"
+              />
+              <button type="submit" class="btn btn--lime btn--compact">
+                ${this.lbNameSaved ? t(loc, 'profileNameSaved') : t(loc, 'profileSaveName')}
+              </button>
+            </form>
+
+            ${bodyHtml}
+
+            <div class="modal-actions">
+              <button type="button" class="btn btn--cyan" data-act="close-modal">${t(loc, 'closeBtn')}</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     if (this.activeModal === 'how-to-play') {
       const device = detectDeviceProfile();
       this.lastHelpDevice = device;
@@ -776,6 +1477,8 @@ export class AppController {
     if (this.view === 'pad') return;
     if (this.view === 'lobby') {
       this.renderLobby();
+    } else if (this.view === 'matchmaking') {
+      this.renderMatchmakingView();
     } else if (this.view === 'lan-host') {
       void this.renderLanHostPanel();
     } else if (this.view === 'lan-join') {
@@ -787,6 +1490,8 @@ export class AppController {
 
   private renderLobby(): void {
     const loc = this.locale;
+    const snap = this.profile.getSnapshot();
+    const displayName = this.profile.getDisplayName();
     const difficulties: Array<{ id: AiDifficulty; label: string }> = [
       { id: 'chill', label: t(loc, 'aiChill') },
       { id: 'pro', label: t(loc, 'aiPro') },
@@ -800,12 +1505,36 @@ export class AppController {
       })
       .join('');
 
+    const playerBadgeHtml = this.editingLobbyName
+      ? `
+        <form class="player-badge player-badge-form" data-lobby-name-form>
+          <input
+            type="text"
+            maxlength="16"
+            class="inline-name-input"
+            data-lobby-name-input
+            value="${escapeHtml(displayName)}"
+            placeholder="${t(loc, 'profileNamePlaceholder')}"
+            aria-label="${t(loc, 'lbNicknameLabel')}"
+          />
+          <button type="submit" class="btn btn--lime btn--compact">${t(loc, 'profileSaveName')}</button>
+        </form>
+      `
+      : `
+        <div class="player-badge">
+          <span class="player-badge-name">${escapeHtml(displayName)}</span>
+          <span class="player-badge-elo">${t(loc, 'profileEloLabel')} ${snap.elo}</span>
+          <button type="button" class="player-badge-edit" data-act="edit-name">${t(loc, 'profileEditName')}</button>
+        </div>
+      `;
+
     this.uiRoot.innerHTML = `
       <main class="lobby-screen">
         <div class="lobby-shell">
           <header class="hero-header">
             <h1 class="hero-title">${t(loc, 'appTitle')}</h1>
             <p class="hero-sub">${t(loc, 'appSubtitle')}</p>
+            <div class="player-badge-row">${playerBadgeHtml}</div>
           </header>
 
           <section class="halftone-panel launch-deck">
@@ -817,14 +1546,16 @@ export class AppController {
             </div>
 
             <div class="action-grid">
-              <button type="button" class="btn btn--lime" data-act="play-bot">${t(loc, 'playBot')}</button>
-              <button type="button" class="btn btn--cyan" data-act="play-local">${t(loc, 'playLocal')}</button>
+              <button type="button" class="btn btn--lime btn--hero-match" data-act="quick-match">⚡ ${t(loc, 'playQuickMatch')}</button>
+              <button type="button" class="btn btn--cyan" data-act="play-bot">${t(loc, 'playBot')}</button>
               <button type="button" class="btn btn--fuchsia" data-act="lan-host">${t(loc, 'playLanHost')}</button>
               <button type="button" class="btn" data-act="lan-join">${t(loc, 'playLanJoin')}</button>
+              <button type="button" class="btn" data-act="play-local">${t(loc, 'playLocal')}</button>
             </div>
           </section>
 
           <div class="lobby-utility-row">
+            <button type="button" class="btn btn--compact" data-act="open-leaderboard">🏆 ${t(loc, 'lbBtn')}</button>
             <button type="button" class="btn btn--compact" data-act="open-themes">🎨 ${t(loc, 'themesBtn')}</button>
             <button type="button" class="btn btn--compact" data-act="open-help">? ${t(loc, 'howToPlayBtn')}</button>
             <button type="button" class="btn btn--compact" data-act="open-settings">⚙ ${t(loc, 'settingsBtn')}</button>
@@ -835,6 +1566,25 @@ export class AppController {
     `;
 
     this.bindModalActions();
+
+    const nameInput = this.uiRoot.querySelector('[data-lobby-name-input]') as HTMLInputElement | null;
+    if (nameInput) {
+      nameInput.focus();
+      nameInput.select();
+    }
+
+    this.uiRoot.querySelector('[data-act="edit-name"]')?.addEventListener('click', () => {
+      this.editingLobbyName = true;
+      this.renderLobby();
+    });
+
+    this.uiRoot.querySelector('[data-lobby-name-form]')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = (this.uiRoot.querySelector('[data-lobby-name-input]') as HTMLInputElement | null)?.value ?? '';
+      this.profile.setNickname(val);
+      this.editingLobbyName = false;
+      this.renderLobby();
+    });
 
     this.uiRoot.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -848,6 +1598,9 @@ export class AppController {
       });
     });
 
+    this.uiRoot.querySelector('[data-act="quick-match"]')?.addEventListener('click', () => {
+      void this.openQuickMatch();
+    });
     this.uiRoot.querySelector('[data-act="play-bot"]')?.addEventListener('click', () => {
       this.startMatch('bot');
     });
@@ -862,6 +1615,9 @@ export class AppController {
       this.lanError = '';
       this.renderUi();
     });
+    this.uiRoot.querySelector('[data-act="open-leaderboard"]')?.addEventListener('click', () => {
+      void this.openLeaderboard();
+    });
     this.uiRoot.querySelector('[data-act="open-themes"]')?.addEventListener('click', () => {
       this.activeModal = 'themes';
       this.renderUi();
@@ -873,6 +1629,80 @@ export class AppController {
     this.uiRoot.querySelector('[data-act="open-settings"]')?.addEventListener('click', () => {
       this.activeModal = 'settings';
       this.renderUi();
+    });
+  }
+
+  private renderMatchmakingView(): void {
+    const loc = this.locale;
+    const statusLabel = this.mmConnecting
+      ? t(loc, 'mmConnectingRoom')
+      : this.mmOffline
+        ? t(loc, 'mmOffline')
+        : t(loc, 'mmSearching');
+    const elapsedText = formatElapsed(Date.now() - this.mmStartedAtMs);
+    const showWarmup = !this.mmConnecting && !this.mmOffline && Boolean(this.mm);
+
+    this.uiRoot.innerHTML = `
+      <main class="lobby-screen">
+        <div class="lobby-shell" style="max-width:480px;">
+          <section class="halftone-panel mm-card">
+            <h2 class="modal-title" style="color:var(--toxic-lime);">${t(loc, 'mmTitle')}</h2>
+
+            <div class="mm-radar" aria-hidden="true">
+              <span class="mm-radar-ring"></span>
+              <span class="mm-radar-ring mm-radar-ring--delay"></span>
+              <span class="mm-radar-core"></span>
+            </div>
+
+            <div class="status-line ${this.mmOffline ? 'status-line--error' : ''}">${escapeHtml(statusLabel)}</div>
+
+            ${
+              !this.mmConnecting
+                ? `
+              <div class="mm-stats-row">
+                <div class="modal-stat-box">
+                  <span class="hud-metric-label">${t(loc, 'mmElapsed')}</span>
+                  <span class="modal-stat-val" data-mm-elapsed>${elapsedText}</span>
+                </div>
+                <div class="modal-stat-box">
+                  <span class="hud-metric-label">${t(loc, 'mmWaitingCount')}</span>
+                  <span class="modal-stat-val" style="color:var(--volt-cyan);" data-mm-waiting>${this.mmWaitingCount}</span>
+                </div>
+              </div>
+            `
+                : ''
+            }
+
+            ${
+              this.mmNotice
+                ? `<div class="mm-notice ${this.mmOffline ? '' : 'mm-notice--info'}">${escapeHtml(this.mmNotice)}</div>`
+                : ''
+            }
+
+            <div class="mm-actions">
+              ${
+                showWarmup
+                  ? `<button type="button" class="btn btn--cyan" data-act="mm-warmup">${t(loc, 'mmWarmupBtn')}</button>`
+                  : ''
+              }
+              <button type="button" class="btn btn--fuchsia" data-act="mm-cancel">${t(loc, 'mmCancelBtn')}</button>
+            </div>
+          </section>
+        </div>
+      </main>
+      ${this.renderMatchOfferHtml()}
+    `;
+
+    this.bindMatchOfferActions();
+
+    this.uiRoot.querySelector('[data-act="mm-warmup"]')?.addEventListener('click', () => {
+      if (!this.mm || this.mmConnecting || this.mmOffline) return;
+      this.mmWarmupActive = true;
+      this.startMatch('bot', { preserveMatchmaking: true });
+    });
+
+    this.uiRoot.querySelector('[data-act="mm-cancel"]')?.addEventListener('click', () => {
+      this.returnToLobby();
     });
   }
 
@@ -896,6 +1726,9 @@ export class AppController {
       }
     }
 
+    // Avoid overwriting if user navigated away during async QR generation
+    if (this.view !== 'lan-host') return;
+
     const peerStatus = this.lanPeerConnected
       ? `${t(loc, 'lanPeerConnected')} (${
           this.lanChannel === 'webrtc'
@@ -903,6 +1736,14 @@ export class AppController {
             : t(loc, 'lanTransportWs')
         }${this.lanRttMs ? ` · ${this.lanRttMs}ms` : ''})`
       : t(loc, 'lanWaitingPeer');
+
+    const rivalStripHtml =
+      this.lanPeerConnected && this.remoteOpponent
+        ? `<div class="online-rival-strip">
+             <span>${escapeHtml(this.remoteOpponent.nickname)}</span>
+             <span class="player-badge-elo">${t(loc, 'profileEloLabel')} ${this.remoteOpponent.elo}</span>
+           </div>`
+        : '';
 
     this.uiRoot.innerHTML = `
       <main class="lobby-screen">
@@ -917,12 +1758,13 @@ export class AppController {
             </div>
 
             <div class="lan-info-col">
-              <div class="hud-metric-label">${t(loc, 'lanRoomCode')}</div>
-              <div class="room-code-display">${this.roomCode || '····'}</div>
+              <div class="hud-metric-label">${t(loc, 'lanRoomTitle')} · ${t(loc, 'lanRoomCode')}</div>
+              <div class="room-code-display">${escapeHtml(this.roomCode || '····')}</div>
               <div class="lan-hint-text">${hintText}</div>
-              <div class="lan-url-box">${qrUrl}</div>
+              <div class="lan-url-box">${escapeHtml(qrUrl)}</div>
+              ${rivalStripHtml}
               <div class="status-line ${this.lanError ? 'status-line--error' : ''}">
-                ${this.lanError || peerStatus}
+                ${escapeHtml(this.lanError || peerStatus)}
               </div>
               <div class="lan-join-row">
                 <button type="button" class="btn btn--lime" data-act="lan-launch">${t(loc, 'lanStartMatch')}</button>
@@ -974,7 +1816,7 @@ export class AppController {
               type="text"
               maxlength="4"
               class="code-input"
-              value="${this.roomCode}"
+              value="${escapeHtml(this.roomCode)}"
               placeholder="A7K2"
               autocomplete="off"
             />
@@ -983,7 +1825,7 @@ export class AppController {
               <button type="button" class="btn btn--fuchsia" data-act="join-pad">${t(loc, 'lanJoinRolePad')}</button>
               <button type="button" class="btn btn--compact" data-act="back-lobby">${t(loc, 'lanBack')}</button>
             </div>
-            ${this.lanError ? `<div class="status-line status-line--error">${this.lanError}</div>` : ''}
+            ${this.lanError ? `<div class="status-line status-line--error">${escapeHtml(this.lanError)}</div>` : ''}
           </div>
         </div>
       </main>
@@ -1025,11 +1867,13 @@ export class AppController {
 
     const netPill =
       this.playMode === 'lan-host' || this.playMode === 'lan-client'
-        ? `<span class="badge badge--lime" data-hud="net">${this.roomCode}</span>`
+        ? `<span class="badge badge--lime" data-hud="net">${escapeHtml(this.roomCode)}</span>`
         : '';
 
     let overlayHtml = '';
-    if (this.activeModal !== 'none') {
+    if (this.mmOffer) {
+      overlayHtml = this.renderMatchOfferHtml();
+    } else if (this.activeModal !== 'none') {
       overlayHtml = this.renderModalHtml();
     } else if (isPaused) {
       overlayHtml = `
@@ -1061,7 +1905,12 @@ export class AppController {
       `;
     } else if (snap.status === 'victory') {
       const p1Won = snap.winner === 0;
-      const title = p1Won ? t(loc, 'victoryP1') : t(loc, 'victoryP2');
+      const title =
+        snap.winner === null
+          ? t(loc, 'victoryDraw')
+          : p1Won
+            ? t(loc, 'victoryP1')
+            : t(loc, 'victoryP2');
       const titleColor = p1Won ? 'var(--volt-cyan)' : 'var(--acid-fuchsia)';
       const isOnline =
         (this.playMode === 'lan-host' || this.playMode === 'lan-client') && this.lanPeerConnected;
@@ -1079,13 +1928,26 @@ export class AppController {
 
       const unlockHtml =
         this.newlyUnlockedThemes.length > 0
-          ? `<div class="unlock-banner">★ ${t(loc, 'themeUnlockedBanner')}: ${unlockNames}</div>`
+          ? `<div class="unlock-banner">★ ${t(loc, 'themeUnlockedBanner')}: ${escapeHtml(unlockNames)}</div>`
+          : '';
+
+      const eloHtml = this.lastEloResult
+        ? `
+          <div class="elo-result-banner">
+            <span class="hud-metric-label">${t(loc, 'eloRankedTag')} · ${t(loc, 'eloDeltaLabel')}</span>
+            <span class="${this.lastEloResult.delta >= 0 ? 'elo-delta-gain' : 'elo-delta-loss'}">${formatEloDelta(this.lastEloResult.delta)}</span>
+            <span>→ ${this.lastEloResult.newElo}</span>
+          </div>
+        `
+        : this.eloSyncing
+          ? `<div class="elo-result-banner"><span class="hud-metric-label">${t(loc, 'eloSyncing')}</span></div>`
           : '';
 
       overlayHtml = `
         <div class="center-modal">
           <div class="halftone-panel modal-card">
             <h2 class="modal-title" style="color:${titleColor};">${title}</h2>
+            ${eloHtml}
             ${unlockHtml}
             <div class="modal-stats">
               <div class="modal-stat-box">
@@ -1155,6 +2017,8 @@ export class AppController {
         </div>
       </div>
 
+      ${this.renderWarmupPillHtml()}
+
       ${
         showTouchPads
           ? `
@@ -1194,6 +2058,12 @@ export class AppController {
 
     this.bindTouchButtons();
     this.bindModalActions();
+    this.bindMatchOfferActions();
+
+    this.uiRoot.querySelector('[data-act="mm-cancel"]')?.addEventListener('click', () => {
+      this.closeMatchmaking();
+      this.renderUi();
+    });
 
     this.uiRoot.querySelector('[data-act="pause"]')?.addEventListener('click', () => {
       this.togglePauseMenu();
@@ -1216,14 +2086,16 @@ export class AppController {
         this.localRematchReady = true;
         this.lan?.sendPacket({ t: 'rematch-vote', ready: true });
         if (this.playMode === 'lan-host' && this.remoteRematchReady) {
-          this.startMatch('lan-host');
+          this.startMatch('lan-host', { isRematch: true });
         } else {
           this.renderUi();
         }
         return;
       }
 
-      this.startMatch(this.playMode);
+      this.startMatch(this.playMode, {
+        preserveMatchmaking: this.mmWarmupActive && Boolean(this.mm),
+      });
     });
     this.uiRoot.querySelector('[data-act="menu"]')?.addEventListener('click', () => {
       this.returnToLobby();
@@ -1239,6 +2111,34 @@ export class AppController {
     });
 
     this.updateLiveHud(snap);
+  }
+
+  private bindMatchOfferActions(): void {
+    this.uiRoot.querySelector('[data-act="mm-accept"]')?.addEventListener('click', () => {
+      if (!this.mmOffer || !this.mm || this.mmOffer.accepted) return;
+      this.mmOffer.accepted = true;
+      this.mm.acceptMatch(this.mmOffer.matchId);
+      this.renderUi();
+    });
+
+    this.uiRoot.querySelector('[data-act="mm-decline"]')?.addEventListener('click', () => {
+      if (!this.mmOffer) return;
+      const matchId = this.mmOffer.matchId;
+      const wasWarmup = this.mmWarmupActive;
+      try {
+        this.mm?.declineMatch(matchId);
+      } catch {
+        // Ignore send errors
+      }
+      this.closeMatchmaking();
+      if (wasWarmup && this.view === 'playing') {
+        this.sim.setPaused(false);
+        this.renderUi();
+      } else {
+        this.view = 'lobby';
+        this.renderUi();
+      }
+    });
   }
 
   private bindTouchButtons(): void {
@@ -1272,14 +2172,26 @@ export class AppController {
     this.uiRoot.querySelector('[data-act="close-modal"]')?.addEventListener('click', () => {
       this.activeModal = 'none';
       this.modalReturnToPause = false;
+      this.lbNameSaved = false;
       this.renderUi();
     });
     this.uiRoot.querySelector('[data-modal-backdrop]')?.addEventListener('click', (e) => {
       if (e.target === e.currentTarget) {
         this.activeModal = 'none';
         this.modalReturnToPause = false;
+        this.lbNameSaved = false;
         this.renderUi();
       }
+    });
+    this.uiRoot.querySelector('[data-act="lb-retry"]')?.addEventListener('click', () => {
+      void this.loadLeaderboard();
+    });
+    this.uiRoot.querySelector('[data-lb-name-form]')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = this.uiRoot.querySelector('#lb-nickname-input') as HTMLInputElement | null;
+      this.profile.setNickname(input?.value ?? '');
+      this.lbNameSaved = true;
+      this.renderUi();
     });
     this.uiRoot.querySelector('[data-act="set-lang-uk"]')?.addEventListener('click', () => {
       this.locale = 'uk';
@@ -1369,7 +2281,7 @@ export class AppController {
     }
 
     if (r.netBadge) {
-      const ch = this.lanChannel === 'webrtc' ? 'P2P' : this.lanChannel === 'ws-relay' ? 'LAN' : 'WAIT';
+      const ch = this.lanChannel === 'webrtc' ? 'P2P' : this.lanChannel === 'ws-relay' ? 'WS' : 'WAIT';
       r.netBadge.textContent = `${this.roomCode} · ${ch}${this.lanRttMs ? ` ${this.lanRttMs}ms` : ''}`;
     }
   }
@@ -1378,6 +2290,7 @@ export class AppController {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
+    this.closeMatchmaking();
     this.closeLan();
     this.padView?.dispose();
     this.pointer?.dispose();

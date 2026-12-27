@@ -1,6 +1,10 @@
+import { cloudflare } from '@cloudflare/vite-plugin';
 import { defineConfig } from 'vite';
 
-export default defineConfig({
+export default defineConfig(({ command, mode }) => ({
+  // Keep `bun run dev` proxying /api and /ws to :3001 and `bun run build` outputting to dist/.
+  // Enable @cloudflare/vite-plugin for `cf build` / `cf deploy` (mode = "production").
+  plugins: command === 'build' && mode !== 'local-client' ? [cloudflare()] : [],
   server: {
     host: '0.0.0.0',
     port: 5173,
@@ -22,4 +26,4 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ['@dimforge/rapier2d-compat'],
   },
-});
+}));

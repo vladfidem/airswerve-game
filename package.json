@@ -1,6 +1,6 @@
 {
   "name": "chroma-tether",
-  "version": "2.2.1",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
   "description": "CHROMA COURT — Spider-Verse x Acid Pop Gravity Tennis (WebGPU + Rapier2D + LAN WebRTC)",
@@ -8,9 +8,9 @@
     "dev": "bun run scripts/dev.ts",
     "dev:client": "vite --host 0.0.0.0 --port 5173",
     "dev:server": "bun run server/index.ts",
-    "build": "vite build",
+    "build": "vite build --mode local-client",
     "start": "NODE_ENV=production bun run server/index.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -20,11 +20,13 @@
     "three": "^0.175.0"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
     "@types/bun": "latest",
     "@types/qrcode": "^1.5.5",
     "@types/three": "^0.175.0",
+    "cf": "^1.4.0",
     "typescript": "^5.8.2",
-    "vite": "^6.2.2",
+    "vite": "^7",
     "vitest": "^3.1.1"
   }
 }

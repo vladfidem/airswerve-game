@@ -1,0 +1,69 @@
+name: CI & Deploy
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CF_SEND_TELEMETRY: 'false'
+
+jobs:
+  check-and-build:
+    name: Typecheck, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Setup Node.js (required for cf CLI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Unit tests
+        run: bun run test
+
+      - name: Build client
+        run: bun run build
+
+      - name: Build Cloudflare Worker
+        run: npx cf build
+
+      - name: Dry-run Cloudflare deploy (PRs)
+        if: github.event_name == 'pull_request'
+        run: npx cf deploy --prebuilt --dry-run
+
+      - name: Deploy Cloudflare Worker & apply D1 migrations (main)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "CLOUDFLARE_API_TOKEN not set; skipping deploy and D1 migrations."
+            exit 0
+          fi
+          # Deploy first so cf auto-provisions chroma-court-db if it does not exist yet
+          npx cf deploy --prebuilt
+          DB_ID="$(npx cf d1 list --name chroma-court-db | jq -r '.[] | select(.name == "chroma-court-db") | (.uuid // .id)' | head -n 1)"
+          if [ -z "$DB_ID" ]; then
+            echo "Error: could not resolve D1 database ID for chroma-court-db" >&2
+            exit 1
+          fi
+          npx cf d1 migrations apply "$DB_ID"

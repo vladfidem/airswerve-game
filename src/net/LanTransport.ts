@@ -1,16 +1,27 @@
-import type {
-  ClientSignalMessage,
-  GuestRole,
-  ServerSignalMessage,
-  WirePacket,
+import {
+  normalizeRoomCode,
+  type ClientSignalMessage,
+  type GuestRole,
+  type PeerPlayerInfo,
+  type ServerSignalMessage,
+  type WirePacket,
 } from './SignalingProtocol';
 
 export type TransportChannel = 'none' | 'ws-relay' | 'webrtc';
 
 export interface LanTransportCallbacks {
   onRoomCreated?: (code: string) => void;
-  onJoined?: (code: string, role: GuestRole) => void;
-  onPeerJoined?: (role: GuestRole) => void;
+  onJoined?: (
+    code: string,
+    role: GuestRole,
+    matchToken?: string,
+    opponent?: PeerPlayerInfo,
+  ) => void;
+  onPeerJoined?: (
+    role: GuestRole,
+    matchToken?: string,
+    opponent?: PeerPlayerInfo,
+  ) => void;
   onPeerLeft?: () => void;
   onTransportChange?: (channel: TransportChannel) => void;
   onPacket?: (packet: WirePacket) => void;
@@ -22,7 +33,12 @@ export interface LanInfo {
   lanIp: string;
   port: number;
   baseOrigin: string;
+  mode?: 'lan' | 'online';
 }
+
+const RTC_ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
 
 export async function fetchLanInfo(): Promise<LanInfo> {
   try {
@@ -41,9 +57,21 @@ export async function fetchLanInfo(): Promise<LanInfo> {
   };
 }
 
+async function allocateRoomCode(): Promise<string | null> {
+  try {
+    const res = await fetch('/api/rooms', { method: 'POST' });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { code?: unknown };
+    if (typeof data.code !== 'string') return null;
+    return normalizeRoomCode(data.code);
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Low-latency LAN transport using WebRTC DataChannels (P2P directly between LAN devices)
- * bootstrapped by the local Bun WebSocket signaling server, with automatic WS relay fallback.
+ * Low-latency multiplayer transport using WebRTC DataChannels (Cloudflare STUN + direct host candidates)
+ * bootstrapped by room WebSockets (/ws/room/:code with legacy /ws fallback) and automatic WS relay fallback.
  */
 export class LanTransport {
   private ws: WebSocket | null = null;
@@ -69,16 +97,42 @@ export class LanTransport {
     return this.peerConnected;
   }
 
-  async hostRoom(): Promise<void> {
+  async hostRoom(existingCode?: string, player?: PeerPlayerInfo): Promise<void> {
     this.isHost = true;
-    await this.openSignalingSocket();
-    this.sendSignal({ type: 'create-room' });
+    const explicitCode = existingCode ? (normalizeRoomCode(existingCode) ?? existingCode.trim().toUpperCase()) : null;
+    if (explicitCode) {
+      await this.openSignalingSocket(`/ws/room/${encodeURIComponent(explicitCode)}`, true);
+      this.sendSignal({ type: 'create-room', ...(player ? { player } : {}) });
+      return;
+    }
+
+    const allocatedCode = await allocateRoomCode();
+    if (allocatedCode) {
+      try {
+        await this.openSignalingSocket(`/ws/room/${encodeURIComponent(allocatedCode)}`, false);
+      } catch {
+        await this.openSignalingSocket('/ws', true);
+      }
+    } else {
+      await this.openSignalingSocket('/ws', true);
+    }
+    this.sendSignal({ type: 'create-room', ...(player ? { player } : {}) });
   }
 
-  async joinRoom(code: string, role: GuestRole): Promise<void> {
+  async joinRoom(code: string, role: GuestRole, player?: PeerPlayerInfo): Promise<void> {
     this.isHost = false;
-    await this.openSignalingSocket();
-    this.sendSignal({ type: 'join-room', code, role });
+    const normalized = normalizeRoomCode(code) ?? code.trim().toUpperCase();
+    try {
+      await this.openSignalingSocket(`/ws/room/${encodeURIComponent(normalized)}`, false);
+    } catch {
+      await this.openSignalingSocket('/ws', true);
+    }
+    this.sendSignal({
+      type: 'join-room',
+      code: normalized,
+      role,
+      ...(player ? { player } : {}),
+    });
   }
 
   sendPacket(packet: WirePacket): void {
@@ -95,17 +149,31 @@ export class LanTransport {
     }
   }
 
-  private openSignalingSocket(): Promise<void> {
+  private openSignalingSocket(path: string, emitErrorOnFail: boolean): Promise<void> {
     return new Promise((resolve, reject) => {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${proto}//${window.location.host}/ws`;
+      const wsUrl = `${proto}//${window.location.host}${path}`;
       const ws = new WebSocket(wsUrl);
       this.ws = ws;
+      let opened = false;
+      let settled = false;
 
-      ws.onopen = () => resolve();
+      ws.onopen = () => {
+        opened = true;
+        settled = true;
+        resolve();
+      };
       ws.onerror = () => {
-        this.callbacks.onError?.('ws-error');
-        reject(new Error('WebSocket signaling connection failed'));
+        if (!settled) {
+          settled = true;
+          if (this.ws === ws) {
+            this.ws = null;
+          }
+          if (emitErrorOnFail) {
+            this.callbacks.onError?.('ws-error');
+          }
+          reject(new Error(`WebSocket signaling connection failed: ${path}`));
+        }
       };
       ws.onmessage = (ev) => {
         if (typeof ev.data !== 'string') return;
@@ -118,7 +186,18 @@ export class LanTransport {
         void this.handleSignal(msg);
       };
       ws.onclose = () => {
-        if (!this.closed) {
+        if (!settled) {
+          settled = true;
+          if (this.ws === ws) {
+            this.ws = null;
+          }
+          if (emitErrorOnFail) {
+            this.callbacks.onError?.('ws-error');
+          }
+          reject(new Error(`WebSocket signaling closed before open: ${path}`));
+          return;
+        }
+        if (opened && this.ws === ws && !this.closed) {
           this.peerConnected = false;
           this.updateChannel('none');
           this.callbacks.onPeerLeft?.();
@@ -140,12 +219,12 @@ export class LanTransport {
       this.peerConnected = true;
       this.updateChannel('ws-relay');
       this.startPingLoop();
-      this.callbacks.onJoined?.(msg.code, msg.role);
+      this.callbacks.onJoined?.(msg.code, msg.role, msg.matchToken, msg.opponent);
     } else if (msg.type === 'peer-joined') {
       this.peerConnected = true;
       this.updateChannel('ws-relay');
       this.startPingLoop();
-      this.callbacks.onPeerJoined?.(msg.role);
+      this.callbacks.onPeerJoined?.(msg.role, msg.matchToken, msg.opponent);
       if (this.isHost) {
         await this.startWebRtcOffer();
       }
@@ -184,8 +263,8 @@ export class LanTransport {
     if (this.dc || this.pc) {
       this.teardownRtc();
     }
-    // Empty iceServers favors direct zero-hop local LAN host candidates
-    const pc = new RTCPeerConnection({ iceServers: [] });
+    // Cloudflare STUN enables Internet P2P traversal while host candidates stay zero-hop on LAN
+    const pc = new RTCPeerConnection({ iceServers: RTC_ICE_SERVERS });
     pc.onicecandidate = (ev) => {
       if (ev.candidate) {
         this.sendSignal({ type: 'rtc-ice', candidate: JSON.stringify(ev.candidate.toJSON()) });

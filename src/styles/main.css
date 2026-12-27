@@ -541,8 +541,487 @@ body,
 
 .action-grid {
   display: grid;
-  grid-template-columns: 1.2fr 1fr 1.05fr 0.95fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+.btn--hero-match {
+  grid-column: 1 / -1;
+  font-size: 1.08rem;
+  padding: 13px 18px;
+  letter-spacing: 0.05em;
+  position: relative;
+}
+
+/* Compact Player Profile Badge in Lobby */
+.player-badge-row {
+  display: flex;
+  justify-content: center;
+}
+
+.player-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 12px;
+  background: rgba(18, 14, 29, 0.9);
+  border: 2.5px solid var(--paper-cream);
+  box-shadow: 4px 4px 0 var(--ink-black);
+  transform: skewX(-6deg);
+  max-width: 100%;
+}
+
+.player-badge > * {
+  transform: skewX(6deg);
+}
+
+.player-badge-name {
+  font-family: var(--font-display);
+  font-size: 0.86rem;
+  color: var(--paper-cream);
+  max-width: 165px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.player-badge-elo {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  padding: 2px 7px;
+  background: var(--toxic-lime);
+  color: var(--ink-black);
+  border: 2px solid var(--ink-black);
+  white-space: nowrap;
+}
+
+.player-badge-edit {
+  appearance: none;
+  background: var(--ink-black);
+  color: var(--volt-cyan);
+  border: 2px solid var(--volt-cyan);
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 0.7rem;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+
+.player-badge-edit:hover {
+  background: var(--volt-cyan);
+  color: var(--ink-black);
+}
+
+.player-badge-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inline-name-input {
+  width: 145px;
+  max-width: 45vw;
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 0.84rem;
+  padding: 5px 8px;
+  background: var(--ink-black);
+  color: var(--paper-cream);
+  border: 2px solid var(--volt-cyan);
+  outline: none;
+}
+
+.inline-name-input:focus {
+  border-color: var(--toxic-lime);
+}
+
+/* Quick Match Waiting View */
+.mm-card {
+  padding: 22px 20px;
+  box-shadow: 7px 7px 0 var(--volt-cyan);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+}
+
+.mm-radar {
+  position: relative;
+  width: 74px;
+  height: 74px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mm-radar-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 3px solid var(--toxic-lime);
+  animation: mm-pulse 1.5s ease-out infinite;
+}
+
+.mm-radar-ring--delay {
+  border-color: var(--volt-cyan);
+  animation-delay: 0.75s;
+}
+
+.mm-radar-core {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--acid-fuchsia);
+  border: 3px solid var(--paper-cream);
+  box-shadow: 0 0 18px var(--acid-fuchsia);
+}
+
+@keyframes mm-pulse {
+  0% {
+    transform: scale(0.35);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.12);
+    opacity: 0;
+  }
+}
+
+.mm-stats-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  max-width: 320px;
+}
+
+.mm-notice {
+  width: 100%;
+  padding: 8px 12px;
+  background: var(--ink-black);
+  border: 2px solid var(--acid-fuchsia);
+  color: var(--paper-cream);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.mm-notice--info {
+  border-color: var(--volt-cyan);
+  color: var(--volt-cyan);
+}
+
+.mm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+}
+
+/* Compact Searching Pill during Warm-up vs AI */
+.mm-hud-pill {
+  position: fixed;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%) skewX(-6deg);
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  background: rgba(12, 9, 22, 0.94);
+  border: 2.5px solid var(--toxic-lime);
+  box-shadow: 4px 4px 0 var(--acid-fuchsia);
+  pointer-events: auto;
+  max-width: calc(100vw - 24px);
+}
+
+.mm-hud-pill > * {
+  transform: skewX(6deg);
+}
+
+.mm-hud-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--toxic-lime);
+  flex-shrink: 0;
+  animation: mm-dot-blink 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes mm-dot-blink {
+  from {
+    opacity: 0.35;
+    transform: skewX(6deg) scale(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: skewX(6deg) scale(1.15);
+  }
+}
+
+.mm-hud-text {
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  letter-spacing: 0.05em;
+  color: var(--toxic-lime);
+  white-space: nowrap;
+}
+
+.mm-hud-cancel {
+  appearance: none;
+  background: var(--ink-black);
+  color: var(--paper-cream);
+  border: 2px solid var(--acid-fuchsia);
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.mm-hud-cancel:hover {
+  background: var(--acid-fuchsia);
+}
+
+/* Match Found Offer Modal */
+.match-found-card {
+  box-shadow: 8px 8px 0 var(--acid-fuchsia);
+  border-color: var(--toxic-lime);
+}
+
+.match-opponent-box {
+  background: var(--ink-black);
+  border: 3px solid var(--volt-cyan);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.match-opponent-name {
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+  color: var(--paper-cream);
+  word-break: break-word;
+}
+
+.match-countdown-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+}
+
+.match-countdown-num {
+  font-family: var(--font-display);
+  font-size: 1.65rem;
+  color: var(--toxic-lime);
+  line-height: 1;
+}
+
+.match-countdown-bar {
+  width: 100%;
+  height: 10px;
+  background: var(--ink-black);
+  border: 2px solid var(--paper-cream);
+  overflow: hidden;
+}
+
+.match-countdown-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--acid-fuchsia), var(--toxic-lime));
+  transition: width 120ms linear;
+}
+
+/* Leaderboard Modal */
+.lb-modal-card {
+  width: min(620px, 100%);
+  text-align: left;
+  box-shadow: 7px 7px 0 var(--volt-cyan);
+}
+
+.lb-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lb-subtitle {
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--muted-lilac);
+  text-transform: uppercase;
+}
+
+.lb-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--ink-black);
+  border: 2px solid rgba(255, 253, 242, 0.28);
+}
+
+.lb-editor .inline-name-input {
+  flex: 1;
+  min-width: 130px;
+  max-width: none;
+}
+
+.lb-table-wrap {
+  max-height: 44dvh;
+  overflow-y: auto;
+  border: 2.5px solid var(--paper-cream);
+  background: var(--ink-black);
+}
+
+.lb-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.lb-table th {
+  position: sticky;
+  top: 0;
+  background: var(--ink-slab);
+  color: var(--volt-cyan);
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 8px 8px;
+  border-bottom: 2px solid var(--paper-cream);
+  text-align: left;
+  z-index: 1;
+}
+
+.lb-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid rgba(255, 253, 242, 0.14);
+  vertical-align: middle;
+}
+
+.lb-col-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lb-table th.lb-col-num {
+  text-align: right;
+}
+
+.lb-row--self {
+  background: rgba(200, 255, 0, 0.14);
+}
+
+.lb-row--self td:first-child {
+  color: var(--toxic-lime);
+  font-family: var(--font-display);
+}
+
+.lb-row--top1 td:first-child {
+  color: var(--toxic-lime);
+  font-family: var(--font-display);
+}
+
+.lb-row--top2 td:first-child {
+  color: var(--volt-cyan);
+  font-family: var(--font-display);
+}
+
+.lb-row--top3 td:first-child {
+  color: var(--acid-fuchsia);
+  font-family: var(--font-display);
+}
+
+.lb-name-cell {
+  font-weight: 700;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lb-you-tag {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 5px;
+  font-family: var(--font-display);
+  font-size: 0.62rem;
+  background: var(--toxic-lime);
+  color: var(--ink-black);
+  border: 1.5px solid var(--ink-black);
+}
+
+.lb-elo-val {
+  font-family: var(--font-display);
+  color: var(--toxic-lime);
+}
+
+.lb-self-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(200, 255, 0, 0.12);
+  border: 2px solid var(--toxic-lime);
+  font-size: 0.8rem;
+}
+
+.lb-state-box {
+  padding: 20px 14px;
+  text-align: center;
+  color: var(--muted-lilac);
+  background: var(--ink-black);
+  border: 2px dashed rgba(255, 253, 242, 0.3);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.86rem;
+}
+
+/* Elo Delta Badge on Victory Modal */
+.elo-result-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 9px 12px;
+  background: var(--ink-black);
+  border: 2.5px solid var(--volt-cyan);
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+}
+
+.elo-delta-gain {
+  color: var(--toxic-lime);
+}
+
+.elo-delta-loss {
+  color: var(--acid-fuchsia);
+}
+
+.online-rival-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  background: var(--ink-black);
+  border: 2px solid var(--acid-fuchsia);
+  font-size: 0.8rem;
+  font-weight: 700;
 }
 
 .lobby-utility-row {
@@ -1311,6 +1790,38 @@ body,
 
   .action-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lobby-screen {
+    padding: 12px 12px;
+    justify-content: safe center;
+  }
+
+  .lobby-shell {
+    gap: 12px;
+  }
+
+  .launch-deck {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .btn {
+    padding: 10px 12px;
+    font-size: 0.84rem;
+  }
+
+  .btn--hero-match {
+    font-size: 0.98rem;
+    padding: 12px 14px;
+  }
+
+  .mm-hud-pill {
+    bottom: max(92px, calc(env(safe-area-inset-bottom) + 84px));
+  }
+
+  .lb-col-hide-sm {
+    display: none;
   }
 
   .lan-panel {
