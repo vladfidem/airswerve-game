@@ -88,5 +88,8 @@ describe('i18n message resources — CHROMA COURT', () => {
     expect(t('uk', 'lanQrPadTab')).toBe('Геймпад');
     expect(t('en', 'lanQrScreenTab')).toBe('Screen');
     expect(t('en', 'lanQrPadTab')).toBe('Gamepad');
+    expect(t('uk', 'statLongestRally')).toBe('СЕРІЯ УДАРІВ');
+    expect(t('en', 'statLongestRally')).toBe('HIT STREAK');
+    expect(t('uk', 'themeUnlockRally8')).toBe('Серія з 8+ відбивань');
   });
 });
