@@ -77,6 +77,15 @@ describe('LAN SignalingProtocol & RoomRegistry (Gravity Tennis)', () => {
       ),
     ).toBe(true);
 
+    // Forward synchronous rematch vote packet from guest to host
+    registry.forwardToPartner(guestPeer.id, {
+      type: 'relay',
+      packet: { t: 'rematch-vote', ready: true },
+    });
+    expect(
+      sentHost.some((m: any) => m.type === 'relay' && m.packet?.t === 'rematch-vote' && m.packet?.ready === true),
+    ).toBe(true);
+
     // Disconnect guest notifies host
     registry.disconnect(guestPeer.id);
     expect(sentHost.some((m: any) => m.type === 'peer-left')).toBe(true);

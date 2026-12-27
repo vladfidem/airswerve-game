@@ -39,7 +39,8 @@ export type WirePacket =
       ts: number;
     }
   | { t: 'ping'; ts: number }
-  | { t: 'pong'; ts: number };
+  | { t: 'pong'; ts: number }
+  | { t: 'rematch-vote'; ready: boolean };
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 

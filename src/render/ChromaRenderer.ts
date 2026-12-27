@@ -1,6 +1,5 @@
 import * as THREE from 'three/webgpu';
 import {
-  color as tslColor,
   float,
   fract,
   length,
@@ -25,17 +24,10 @@ import {
   type Vec2,
 } from '../game/types';
 import { sampleGravityField } from '../game/physics/GravityField';
+import { getThemeById, type ArenaTheme } from '../game/themes';
 import { resolveCourtOrientation, type CourtOrientation } from '../input/orientationMath';
 import type { BurstRequest, JuiceState } from './JuiceState';
 import type { ScreenProjector } from './ComicCalloutLayer';
-
-// Spider-Verse × Acid Pop palette
-const COLOR_VELVET = 0x07050c;
-const COLOR_CYAN = 0x00f0ff;
-const COLOR_FUCHSIA = 0xff1e8e;
-const COLOR_LIME = 0xc8ff00;
-const COLOR_CREAM = 0xfffdf2;
-const COLOR_VIOLET = 0x8b3dff;
 
 const MAX_PARTICLES = 3600;
 const GRID_SEG_X = 68;
@@ -73,13 +65,6 @@ interface WellVortexVisual {
   coreMat: THREE.MeshBasicMaterial;
 }
 
-function accentToHex(accent: AccentColor): number {
-  if (accent === 'cyan') return COLOR_CYAN;
-  if (accent === 'fuchsia') return COLOR_FUCHSIA;
-  if (accent === 'lime') return COLOR_LIME;
-  return COLOR_CREAM;
-}
-
 export class ChromaRenderer implements ScreenProjector {
   private readonly container: HTMLElement;
   private readonly renderer: THREE.WebGPURenderer;
@@ -88,9 +73,22 @@ export class ChromaRenderer implements ScreenProjector {
   private postProcessing: THREE.PostProcessing | null = null;
   private usePostProcessing = false;
 
+  // Active dynamic theme palette
+  private activeTheme: ArenaTheme = getThemeById('spider-acid');
+
   // TSL uniforms for Spider-Verse post-FX & halftone deformable court floor
   private readonly uAberration = uniform(0.0018);
   private readonly uTime = uniform(0);
+  private readonly uBaseLeft = uniform(new THREE.Color(0x070a14));
+  private readonly uBaseRight = uniform(new THREE.Color(0x110612));
+  private readonly uDotLeft = uniform(new THREE.Color(0x102032));
+  private readonly uDotRight = uniform(new THREE.Color(0x281028));
+  private readonly uGridLeft = uniform(new THREE.Color(0x14455d));
+  private readonly uGridRight = uniform(new THREE.Color(0x5b1745));
+  private readonly uP1 = uniform(new THREE.Color(0x00f0ff));
+  private readonly uP2 = uniform(new THREE.Color(0xff1e8e));
+  private readonly uAccent = uniform(new THREE.Color(0xc8ff00));
+  private readonly uCrater = uniform(new THREE.Color(0x8b3dff));
 
   // Deformable 68×42 Gravity Court floor
   private floorMesh!: THREE.Mesh;
@@ -104,6 +102,11 @@ export class ChromaRenderer implements ScreenProjector {
   private leftGateMat!: THREE.MeshBasicMaterial;
   private rightGateMat!: THREE.MeshBasicMaterial;
   private centerNetMat!: THREE.MeshBasicMaterial;
+  private leftHalfLineMat!: THREE.MeshBasicMaterial;
+  private rightHalfLineMat!: THREE.MeshBasicMaterial;
+  private wallMat!: THREE.MeshBasicMaterial;
+  private rimLightLeft!: THREE.DirectionalLight;
+  private rimLightRight!: THREE.DirectionalLight;
 
   // Players + Strike Rings + Wave Cooldown Arc Rings
   private playerGroups: [THREE.Group, THREE.Group];
@@ -172,7 +175,7 @@ export class ChromaRenderer implements ScreenProjector {
     this.container = container;
     this.renderer = renderer;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(COLOR_VELVET);
+    this.scene.background = new THREE.Color(this.activeTheme.hex.velvet);
 
     this.width = Math.max(1, container.clientWidth);
     this.height = Math.max(1, container.clientHeight);
@@ -183,14 +186,14 @@ export class ChromaRenderer implements ScreenProjector {
 
     this.playerGroups = [new THREE.Group(), new THREE.Group()];
     this.playerSphereMats = [
-      new THREE.MeshStandardMaterial({ color: COLOR_CYAN }),
-      new THREE.MeshStandardMaterial({ color: COLOR_FUCHSIA }),
+      new THREE.MeshStandardMaterial({ color: this.activeTheme.hex.p1 }),
+      new THREE.MeshStandardMaterial({ color: this.activeTheme.hex.p2 }),
     ];
     this.playerInkRings = [new THREE.Mesh(), new THREE.Mesh()];
     this.playerDashAuras = [new THREE.Mesh(), new THREE.Mesh()];
     this.playerLights = [
-      new THREE.PointLight(COLOR_CYAN, 22, 18, 1.4),
-      new THREE.PointLight(COLOR_FUCHSIA, 22, 18, 1.4),
+      new THREE.PointLight(this.activeTheme.hex.p1, 22, 18, 1.4),
+      new THREE.PointLight(this.activeTheme.hex.p2, 22, 18, 1.4),
     ];
     this.playerFloorHUDs = [new THREE.Group(), new THREE.Group()];
     this.playerStrikeRings = [new THREE.Mesh(), new THREE.Mesh()];
@@ -245,21 +248,85 @@ export class ChromaRenderer implements ScreenProjector {
     return this.backendLabel;
   }
 
+  private accentToHex(accent: AccentColor): number {
+    if (accent === 'cyan') return this.activeTheme.hex.p1;
+    if (accent === 'fuchsia') return this.activeTheme.hex.p2;
+    if (accent === 'lime') return this.activeTheme.hex.accent;
+    return this.activeTheme.hex.cream;
+  }
+
+  setTheme(theme: ArenaTheme): void {
+    this.activeTheme = theme;
+    const h = theme.hex;
+
+    this.scene.background = new THREE.Color(h.velvet);
+    this.uBaseLeft.value.setHex(h.floorLeftBg);
+    this.uBaseRight.value.setHex(h.floorRightBg);
+    this.uDotLeft.value.setHex(h.floorLeftDot);
+    this.uDotRight.value.setHex(h.floorRightDot);
+    this.uGridLeft.value.setHex(h.floorLeftGrid);
+    this.uGridRight.value.setHex(h.floorRightGrid);
+    this.uP1.value.setHex(h.p1);
+    this.uP2.value.setHex(h.p2);
+    this.uAccent.value.setHex(h.accent);
+    this.uCrater.value.setHex(h.crater);
+
+    this.rimLightLeft.color.setHex(h.p1);
+    this.rimLightRight.color.setHex(h.p2);
+    this.wallMat.color.setHex(h.cream);
+    this.leftGoalMat.color.setHex(h.p1);
+    this.rightGoalMat.color.setHex(h.p2);
+    this.leftGateMat.color.setHex(h.p1);
+    this.rightGateMat.color.setHex(h.p2);
+    this.leftHalfLineMat.color.setHex(h.p1);
+    this.rightHalfLineMat.color.setHex(h.p2);
+    this.centerNetMat.color.setHex(h.cream);
+
+    this.playerSphereMats[0].color.setHex(h.p1);
+    this.playerSphereMats[1].color.setHex(h.p2);
+    this.playerLights[0].color.setHex(h.p1);
+    this.playerLights[1].color.setHex(h.p2);
+    (this.playerDashAuras[0].material as THREE.MeshBasicMaterial).color.setHex(h.accent);
+    (this.playerDashAuras[1].material as THREE.MeshBasicMaterial).color.setHex(h.accent);
+    (this.playerStrikeHalos[0].material as THREE.MeshBasicMaterial).color.setHex(h.accent);
+    (this.playerStrikeHalos[1].material as THREE.MeshBasicMaterial).color.setHex(h.accent);
+
+    this.serveShaftMat.color.setHex(h.accent);
+    this.serveHeadMat.color.setHex(h.cream);
+    (this.servePulseChevron.material as THREE.MeshBasicMaterial).color.setHex(h.accent);
+    (this.serveChargeRing.material as THREE.MeshBasicMaterial).color.setHex(h.accent);
+    this.trajCenterMat.color.setHex(h.cream);
+
+    this.ballCoreMat.color.setHex(h.cream);
+    this.ballCoreMat.emissive.setHex(h.accent);
+    this.ballLight.color.setHex(h.accent);
+    (this.ballOverdriveAura.children[0] as THREE.Mesh).material &&
+      ((this.ballOverdriveAura.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial).color.setHex(h.accent);
+
+    // Refresh base vertex colors for wireframe floor
+    const posAttr = this.floorGeo.attributes.position as THREE.BufferAttribute;
+    const colAttr = this.floorGeo.attributes.color as THREE.BufferAttribute;
+    for (let i = 0; i < posAttr.count; i++) {
+      this.setBaseFloorVertexColor(i * 3, this.floorBasePos[i * 3]);
+    }
+    colAttr.needsUpdate = true;
+  }
+
   private buildLighting(): void {
     const ambient = new THREE.AmbientLight(0x3a2d62, 1.45);
     this.scene.add(ambient);
 
-    const key = new THREE.DirectionalLight(COLOR_CREAM, 1.2);
+    const key = new THREE.DirectionalLight(this.activeTheme.hex.cream, 1.2);
     key.position.set(6, -10, 22);
     this.scene.add(key);
 
-    const rimCyan = new THREE.DirectionalLight(COLOR_CYAN, 0.7);
-    rimCyan.position.set(-16, 10, 10);
-    this.scene.add(rimCyan);
+    this.rimLightLeft = new THREE.DirectionalLight(this.activeTheme.hex.p1, 0.7);
+    this.rimLightLeft.position.set(-16, 10, 10);
+    this.scene.add(this.rimLightLeft);
 
-    const rimFuchsia = new THREE.DirectionalLight(COLOR_FUCHSIA, 0.7);
-    rimFuchsia.position.set(16, 10, 10);
-    this.scene.add(rimFuchsia);
+    this.rimLightRight = new THREE.DirectionalLight(this.activeTheme.hex.p2, 0.7);
+    this.rimLightRight.position.set(16, 10, 10);
+    this.scene.add(this.rimLightRight);
   }
 
   private buildDeformableCourtFloor(): void {
@@ -299,15 +366,12 @@ export class ChromaRenderer implements ScreenProjector {
     const crestMask = smoothstep(float(0.04), float(0.95), positionLocal.z);
     const craterMask = smoothstep(float(0.04), float(0.95), positionLocal.z.mul(float(-1.0)));
 
-    const baseBg = mix(tslColor(0x070a14), tslColor(0x110612), sideMix);
-    const dotTone = mix(tslColor(0x102032), tslColor(0x281028), sideMix);
-    const gridTone = mix(tslColor(0x14455d), tslColor(0x5b1745), sideMix);
+    const baseBg = mix(this.uBaseLeft, this.uBaseRight, sideMix);
+    const dotTone = mix(this.uDotLeft, this.uDotRight, sideMix);
+    const gridTone = mix(this.uGridLeft, this.uGridRight, sideMix);
     const shimmer = sin(this.uTime.mul(2.8).add(p.x.mul(0.22))).mul(0.2).add(0.2);
-    const crestTone = mix(tslColor(COLOR_CYAN), tslColor(COLOR_FUCHSIA), sideMix).mix(
-      tslColor(COLOR_LIME),
-      shimmer,
-    );
-    const craterTone = mix(tslColor(COLOR_VIOLET), tslColor(COLOR_LIME), craterMask.mul(0.8));
+    const crestTone = mix(this.uP1, this.uP2, sideMix).mix(this.uAccent, shimmer);
+    const craterTone = mix(this.uCrater, this.uAccent, craterMask.mul(0.8));
 
     const col0 = mix(baseBg, dotTone, dotMask.mul(0.5));
     const col1 = mix(col0, gridTone, gridLine.mul(0.75));
@@ -341,15 +405,11 @@ export class ChromaRenderer implements ScreenProjector {
   }
 
   private setBaseFloorVertexColor(ix: number, bx: number): void {
-    if (bx < 0) {
-      this.floorColors[ix] = 0.05;
-      this.floorColors[ix + 1] = 0.22;
-      this.floorColors[ix + 2] = 0.3;
-    } else {
-      this.floorColors[ix] = 0.28;
-      this.floorColors[ix + 1] = 0.06;
-      this.floorColors[ix + 2] = 0.2;
-    }
+    const colHex = bx < 0 ? this.activeTheme.hex.floorLeftGrid : this.activeTheme.hex.floorRightGrid;
+    this.tempColor.setHex(colHex);
+    this.floorColors[ix] = this.tempColor.r;
+    this.floorColors[ix + 1] = this.tempColor.g;
+    this.floorColors[ix + 2] = this.tempColor.b;
   }
 
   private buildCourtPerimeter(): void {
@@ -358,17 +418,17 @@ export class ChromaRenderer implements ScreenProjector {
     const barThick = 0.26;
 
     // 1. High-restitution Top & Bottom Cream Walls
-    const wallMat = new THREE.MeshBasicMaterial({ color: COLOR_CREAM });
-    const topBar = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 + 0.55, barThick, 0.56), wallMat);
+    this.wallMat = new THREE.MeshBasicMaterial({ color: this.activeTheme.hex.cream });
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 + 0.55, barThick, 0.56), this.wallMat);
     topBar.position.set(0, hh + barThick * 0.5, 0);
     this.scene.add(topBar);
 
-    const botBar = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 + 0.55, barThick, 0.56), wallMat);
+    const botBar = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 + 0.55, barThick, 0.56), this.wallMat);
     botBar.position.set(0, -hh - barThick * 0.5, 0);
     this.scene.add(botBar);
 
     // 2. Pulsing Goal Baselines (x = ±16) + Inner Light Gates
-    this.leftGoalMat = new THREE.MeshBasicMaterial({ color: COLOR_CYAN });
+    this.leftGoalMat = new THREE.MeshBasicMaterial({ color: this.activeTheme.hex.p1 });
     const leftBar = new THREE.Mesh(
       new THREE.BoxGeometry(barThick * 1.45, hh * 2 + 0.55, 0.68),
       this.leftGoalMat,
@@ -377,7 +437,7 @@ export class ChromaRenderer implements ScreenProjector {
     this.scene.add(leftBar);
 
     this.leftGateMat = new THREE.MeshBasicMaterial({
-      color: COLOR_CYAN,
+      color: this.activeTheme.hex.p1,
       transparent: true,
       opacity: 0.14,
       side: THREE.DoubleSide,
@@ -386,7 +446,7 @@ export class ChromaRenderer implements ScreenProjector {
     leftGate.position.set(-hw + 0.55, 0, -0.64);
     this.scene.add(leftGate);
 
-    this.rightGoalMat = new THREE.MeshBasicMaterial({ color: COLOR_FUCHSIA });
+    this.rightGoalMat = new THREE.MeshBasicMaterial({ color: this.activeTheme.hex.p2 });
     const rightBar = new THREE.Mesh(
       new THREE.BoxGeometry(barThick * 1.45, hh * 2 + 0.55, 0.68),
       this.rightGoalMat,
@@ -395,7 +455,7 @@ export class ChromaRenderer implements ScreenProjector {
     this.scene.add(rightBar);
 
     this.rightGateMat = new THREE.MeshBasicMaterial({
-      color: COLOR_FUCHSIA,
+      color: this.activeTheme.hex.p2,
       transparent: true,
       opacity: 0.14,
       side: THREE.DoubleSide,
@@ -406,7 +466,7 @@ export class ChromaRenderer implements ScreenProjector {
 
     // 3. Crisp Center Net Laser Wall at x = 0
     this.centerNetMat = new THREE.MeshBasicMaterial({
-      color: COLOR_CREAM,
+      color: this.activeTheme.hex.cream,
       transparent: true,
       opacity: 0.18,
       side: THREE.DoubleSide,
@@ -419,7 +479,7 @@ export class ChromaRenderer implements ScreenProjector {
 
     const netTopLaser = new THREE.Mesh(
       new THREE.BoxGeometry(0.11, hh * 2 + 0.2, 0.11),
-      new THREE.MeshBasicMaterial({ color: COLOR_CREAM }),
+      this.wallMat,
     );
     netTopLaser.position.set(0, 0, 0.72);
     this.scene.add(netTopLaser);
@@ -427,7 +487,7 @@ export class ChromaRenderer implements ScreenProjector {
     const netFloorLine = new THREE.Mesh(
       new THREE.PlaneGeometry(0.16, hh * 2),
       new THREE.MeshBasicMaterial({
-        color: COLOR_CREAM,
+        color: this.activeTheme.hex.cream,
         transparent: true,
         opacity: 0.65,
       }),
@@ -436,23 +496,22 @@ export class ChromaRenderer implements ScreenProjector {
     this.scene.add(netFloorLine);
 
     const postGeo = new THREE.CylinderGeometry(0.24, 0.28, 1.55, 12);
-    const postMat = new THREE.MeshBasicMaterial({ color: COLOR_CREAM });
     for (const signY of [-1, 1]) {
-      const post = new THREE.Mesh(postGeo, postMat);
+      const post = new THREE.Mesh(postGeo, this.wallMat);
       post.rotation.x = Math.PI * 0.5;
       post.position.set(0, signY * (hh + barThick * 0.5), 0.15);
       this.scene.add(post);
     }
 
-    // 4. Tinted Cyan Left Half / Fuchsia Right Half Court Markings
-    this.addHalfCourtLines(-1, COLOR_CYAN, hw, hh);
-    this.addHalfCourtLines(1, COLOR_FUCHSIA, hw, hh);
+    // 4. Tinted P1 Left Half / P2 Right Half Court Markings
+    this.leftHalfLineMat = this.addHalfCourtLines(-1, this.activeTheme.hex.p1, hw, hh);
+    this.rightHalfLineMat = this.addHalfCourtLines(1, this.activeTheme.hex.p2, hw, hh);
 
     // Subtle Center Serve Circle
     const centerCircle = new THREE.Mesh(
       new THREE.RingGeometry(2.22, 2.34, 48),
       new THREE.MeshBasicMaterial({
-        color: COLOR_CREAM,
+        color: this.activeTheme.hex.cream,
         transparent: true,
         opacity: 0.34,
         side: THREE.DoubleSide,
@@ -462,7 +521,12 @@ export class ChromaRenderer implements ScreenProjector {
     this.scene.add(centerCircle);
   }
 
-  private addHalfCourtLines(sideSign: -1 | 1, hex: number, hw: number, hh: number): void {
+  private addHalfCourtLines(
+    sideSign: -1 | 1,
+    hex: number,
+    hw: number,
+    hh: number,
+  ): THREE.MeshBasicMaterial {
     const lineMat = new THREE.MeshBasicMaterial({
       color: hex,
       transparent: true,
@@ -488,10 +552,11 @@ export class ChromaRenderer implements ScreenProjector {
     const midHash = new THREE.Mesh(new THREE.PlaneGeometry(hw * 0.5 - 0.4, 0.08), lineMat);
     midHash.position.set(sideSign * (hw * 0.25 + 0.1), 0, z);
     this.scene.add(midHash);
+    return lineMat;
   }
 
   private buildPlayers(): void {
-    const colors = [COLOR_CYAN, COLOR_FUCHSIA] as const;
+    const colors = [this.activeTheme.hex.p1, this.activeTheme.hex.p2] as const;
 
     for (let i = 0; i < 2; i++) {
       const accentHex = colors[i];
@@ -510,13 +575,13 @@ export class ChromaRenderer implements ScreenProjector {
       group.add(sphere);
 
       const inkRingGeo = new THREE.TorusGeometry(ARENA_CONFIG.playerRadius * 1.26, 0.085, 10, 32);
-      const inkRingMat = new THREE.MeshBasicMaterial({ color: COLOR_CREAM });
+      const inkRingMat = new THREE.MeshBasicMaterial({ color: this.activeTheme.hex.cream });
       const inkRing = new THREE.Mesh(inkRingGeo, inkRingMat);
       group.add(inkRing);
 
       const dashAuraGeo = new THREE.TorusGeometry(ARENA_CONFIG.playerRadius * 1.65, 0.11, 8, 6);
       const dashAuraMat = new THREE.MeshBasicMaterial({
-        color: COLOR_LIME,
+        color: this.activeTheme.hex.accent,
         transparent: true,
         opacity: 0,
       });
@@ -544,7 +609,7 @@ export class ChromaRenderer implements ScreenProjector {
 
       const strikeHaloGeo = new THREE.RingGeometry(1.0, 1.11, 56);
       const strikeHaloMat = new THREE.MeshBasicMaterial({
-        color: COLOR_LIME,
+        color: this.activeTheme.hex.accent,
         transparent: true,
         opacity: 0,
         side: THREE.DoubleSide,
@@ -572,7 +637,7 @@ export class ChromaRenderer implements ScreenProjector {
       // Wave cooldown fill arc (uses setDrawRange for O(1) zero-alloc updates)
       const waveArcGeo = new THREE.RingGeometry(arcInner, arcOuter + 0.03, WAVE_ARC_SEGMENTS);
       const waveArcMat = new THREE.MeshBasicMaterial({
-        color: COLOR_LIME,
+        color: this.activeTheme.hex.accent,
         transparent: true,
         opacity: 0.92,
         side: THREE.DoubleSide,
@@ -634,7 +699,7 @@ export class ChromaRenderer implements ScreenProjector {
     );
     this.trajCenterGeo.setDrawRange(0, 0);
     this.trajCenterMat = new THREE.LineBasicMaterial({
-      color: COLOR_CREAM,
+      color: this.activeTheme.hex.cream,
       transparent: true,
       opacity: 0.9,
     });
@@ -648,7 +713,7 @@ export class ChromaRenderer implements ScreenProjector {
     this.serveGroup = new THREE.Group();
 
     this.serveShaftMat = new THREE.MeshBasicMaterial({
-      color: COLOR_LIME,
+      color: this.activeTheme.hex.accent,
       transparent: true,
       opacity: 0.92,
     });
@@ -656,7 +721,7 @@ export class ChromaRenderer implements ScreenProjector {
     shaft.position.set(1.75, 0, 0);
     this.serveGroup.add(shaft);
 
-    this.serveHeadMat = new THREE.MeshBasicMaterial({ color: COLOR_CREAM });
+    this.serveHeadMat = new THREE.MeshBasicMaterial({ color: this.activeTheme.hex.cream });
     const head = new THREE.Mesh(new THREE.ConeGeometry(0.62, 1.15, 4), this.serveHeadMat);
     head.rotation.z = -Math.PI * 0.5;
     head.position.set(3.45, 0, 0);
@@ -665,7 +730,7 @@ export class ChromaRenderer implements ScreenProjector {
     // Sliding Acid Lime outer chevron pulse
     const pulseGeo = new THREE.ConeGeometry(0.74, 0.85, 4);
     const pulseMat = new THREE.MeshBasicMaterial({
-      color: COLOR_LIME,
+      color: this.activeTheme.hex.accent,
       transparent: true,
       opacity: 0.65,
       wireframe: true,
@@ -677,7 +742,7 @@ export class ChromaRenderer implements ScreenProjector {
     // Center court shrinking charge ring
     const chargeRingGeo = new THREE.RingGeometry(0.92, 1.06, 40);
     const chargeRingMat = new THREE.MeshBasicMaterial({
-      color: COLOR_LIME,
+      color: this.activeTheme.hex.accent,
       transparent: true,
       opacity: 0.78,
       side: THREE.DoubleSide,
@@ -697,8 +762,8 @@ export class ChromaRenderer implements ScreenProjector {
 
     const coreGeo = new THREE.IcosahedronGeometry(ARENA_CONFIG.ballRadius, 3);
     this.ballCoreMat = new THREE.MeshStandardMaterial({
-      color: COLOR_CREAM,
-      emissive: COLOR_LIME,
+      color: this.activeTheme.hex.cream,
+      emissive: this.activeTheme.hex.accent,
       emissiveIntensity: 1.85,
       roughness: 0.1,
       metalness: 0.25,
@@ -707,7 +772,7 @@ export class ChromaRenderer implements ScreenProjector {
     this.ballGroup.add(this.ballCore);
 
     const gyroGeo = new THREE.TorusGeometry(ARENA_CONFIG.ballRadius * 1.48, 0.075, 8, 24);
-    const gyroMat = new THREE.MeshBasicMaterial({ color: COLOR_CREAM });
+    const gyroMat = new THREE.MeshBasicMaterial({ color: this.activeTheme.hex.cream });
     this.ballGyroRing = new THREE.Mesh(gyroGeo, gyroMat);
     this.ballGroup.add(this.ballGyroRing);
 
@@ -716,7 +781,7 @@ export class ChromaRenderer implements ScreenProjector {
     const auraOuter = new THREE.Mesh(
       new THREE.TorusGeometry(ARENA_CONFIG.ballRadius * 2.05, 0.1, 8, 6),
       new THREE.MeshBasicMaterial({
-        color: COLOR_LIME,
+        color: this.activeTheme.hex.accent,
         transparent: true,
         opacity: 0.9,
       }),
@@ -724,7 +789,7 @@ export class ChromaRenderer implements ScreenProjector {
     const auraInner = new THREE.Mesh(
       new THREE.TorusGeometry(ARENA_CONFIG.ballRadius * 1.72, 0.06, 8, 6),
       new THREE.MeshBasicMaterial({
-        color: COLOR_CREAM,
+        color: this.activeTheme.hex.cream,
         transparent: true,
         opacity: 0.8,
       }),
@@ -734,7 +799,7 @@ export class ChromaRenderer implements ScreenProjector {
     this.ballOverdriveAura.visible = false;
     this.ballGroup.add(this.ballOverdriveAura);
 
-    this.ballLight = new THREE.PointLight(COLOR_LIME, 26, 20, 1.3);
+    this.ballLight = new THREE.PointLight(this.activeTheme.hex.accent, 26, 20, 1.3);
     this.ballLight.position.set(0, 0, 2);
     this.ballGroup.add(this.ballLight);
 
@@ -795,7 +860,7 @@ export class ChromaRenderer implements ScreenProjector {
       this.dummyObj.scale.setScalar(0.001);
       this.dummyObj.updateMatrix();
       this.particleMesh.setMatrixAt(i, this.dummyObj.matrix);
-      this.particleMesh.setColorAt(i, this.tempColor.setHex(COLOR_CYAN));
+      this.particleMesh.setColorAt(i, this.tempColor.setHex(this.activeTheme.hex.p1));
     }
     this.particleMesh.instanceMatrix.needsUpdate = true;
     if (this.particleMesh.instanceColor) {
@@ -836,7 +901,7 @@ export class ChromaRenderer implements ScreenProjector {
   }
 
   spawnBurst(req: BurstRequest): void {
-    this.tempColor.setHex(accentToHex(req.color));
+    this.tempColor.setHex(this.accentToHex(req.color));
 
     for (let i = 0; i < req.count; i++) {
       const p = this.particles[this.particleCursor];
@@ -1051,7 +1116,7 @@ export class ChromaRenderer implements ScreenProjector {
       let vis = this.waveVisuals.get(w.id);
       if (!vis) {
         const mat = new THREE.MeshBasicMaterial({
-          color: accentToHex(w.color),
+          color: this.accentToHex(w.color),
           transparent: true,
           opacity: 0.36,
           side: THREE.DoubleSide,
@@ -1087,7 +1152,7 @@ export class ChromaRenderer implements ScreenProjector {
       let vis = this.wellVisuals.get(well.id);
       if (!vis) {
         const group = new THREE.Group();
-        const hex = accentToHex(well.color);
+        const hex = this.accentToHex(well.color);
 
         const coreMat = new THREE.MeshBasicMaterial({
           color: 0x05020d,
@@ -1111,7 +1176,7 @@ export class ChromaRenderer implements ScreenProjector {
         );
 
         const innerMat = new THREE.MeshBasicMaterial({
-          color: COLOR_LIME,
+          color: this.activeTheme.hex.accent,
           transparent: true,
           opacity: 0.38,
           side: THREE.DoubleSide,
@@ -1154,7 +1219,7 @@ export class ChromaRenderer implements ScreenProjector {
   }
 
   private updatePlayers(snapshot: GameSnapshot): void {
-    const accents = [COLOR_CYAN, COLOR_FUCHSIA] as const;
+    const accents = [this.activeTheme.hex.p1, this.activeTheme.hex.p2] as const;
 
     for (let i = 0; i < 2; i++) {
       const p = snapshot.players[i];
@@ -1168,7 +1233,7 @@ export class ChromaRenderer implements ScreenProjector {
       // Hit flash illuminates avatar white-lime briefly on impact
       const sphereMat = this.playerSphereMats[i];
       if (p.hitFlash > 0.08) {
-        sphereMat.emissive.setHex(COLOR_CREAM);
+        sphereMat.emissive.setHex(this.activeTheme.hex.cream);
         sphereMat.emissiveIntensity = 1.6 + p.hitFlash * 2.2;
       } else {
         sphereMat.emissive.setHex(accentHex);
@@ -1194,7 +1259,7 @@ export class ChromaRenderer implements ScreenProjector {
       if (p.ballInStrikeZone) {
         const pulse = 1 + Math.sin(snapshot.time * 28) * 0.045;
         strikeRing.scale.setScalar(p.strikeRadius * pulse);
-        strikeRingMat.color.setHex(COLOR_LIME);
+        strikeRingMat.color.setHex(this.activeTheme.hex.accent);
         strikeRingMat.opacity = 0.96;
 
         strikeHalo.scale.setScalar(p.strikeRadius * (1.01 + Math.sin(snapshot.time * 28) * 0.06));
@@ -1218,7 +1283,7 @@ export class ChromaRenderer implements ScreenProjector {
 
       const waveArcMat = waveArc.material as THREE.MeshBasicMaterial;
       if (readyFrac >= 0.999) {
-        waveArcMat.color.setHex(COLOR_LIME);
+        waveArcMat.color.setHex(this.activeTheme.hex.accent);
         waveArcMat.opacity = 0.78 + Math.sin(snapshot.time * 9) * 0.2;
       } else {
         waveArcMat.color.setHex(accentHex);
@@ -1250,12 +1315,12 @@ export class ChromaRenderer implements ScreenProjector {
       : 0;
 
     this.leftGoalMat.color
-      .setHex(leftProx > 0.6 ? COLOR_CREAM : COLOR_CYAN)
+      .setHex(leftProx > 0.6 ? this.activeTheme.hex.cream : this.activeTheme.hex.p1)
       .multiplyScalar(basePulse + leftProx * 0.55);
     this.leftGateMat.opacity = 0.1 + leftProx * 0.36;
 
     this.rightGoalMat.color
-      .setHex(rightProx > 0.6 ? COLOR_CREAM : COLOR_FUCHSIA)
+      .setHex(rightProx > 0.6 ? this.activeTheme.hex.cream : this.activeTheme.hex.p2)
       .multiplyScalar(basePulse + rightProx * 0.55);
     this.rightGateMat.opacity = 0.1 + rightProx * 0.36;
 
@@ -1278,14 +1343,14 @@ export class ChromaRenderer implements ScreenProjector {
     const linePos = this.trajCenterGeo.attributes.position as THREE.BufferAttribute;
 
     const baseHex = ball.overdrive
-      ? COLOR_LIME
+      ? this.activeTheme.hex.accent
       : ball.lastHitBy === 0
-        ? COLOR_CYAN
+        ? this.activeTheme.hex.p1
         : ball.lastHitBy === 1
-          ? COLOR_FUCHSIA
-          : COLOR_CREAM;
+          ? this.activeTheme.hex.p2
+          : this.activeTheme.hex.cream;
     this.tempColor.setHex(baseHex);
-    this.trajCenterMat.color.setHex(ball.overdrive ? COLOR_LIME : COLOR_CREAM);
+    this.trajCenterMat.color.setHex(ball.overdrive ? this.activeTheme.hex.accent : this.activeTheme.hex.cream);
 
     const getPt = (idx: number): { x: number; y: number } =>
       idx === 0 ? { x: ball.x, y: ball.y } : preview[idx - 1];
@@ -1345,8 +1410,8 @@ export class ChromaRenderer implements ScreenProjector {
     const angle = Math.atan2(snapshot.serveDirection.y, snapshot.serveDirection.x);
     this.serveGroup.rotation.z = angle;
 
-    const targetSideHex = snapshot.serveDirection.x >= 0 ? COLOR_FUCHSIA : COLOR_CYAN;
-    this.serveShaftMat.color.setHex(COLOR_LIME);
+    const targetSideHex = snapshot.serveDirection.x >= 0 ? this.activeTheme.hex.p2 : this.activeTheme.hex.p1;
+    this.serveShaftMat.color.setHex(this.activeTheme.hex.accent);
     this.serveHeadMat.color.setHex(targetSideHex);
 
     const pulseT = (snapshot.time * 3.2) % 1;
@@ -1385,15 +1450,15 @@ export class ChromaRenderer implements ScreenProjector {
     this.ballOverdriveAura.visible = isOverdrive;
     if (isOverdrive) {
       this.ballOverdriveAura.rotation.z += dt * 9.5;
-      this.ballCoreMat.color.setHex(COLOR_CREAM);
-      this.ballCoreMat.emissive.setHex(COLOR_LIME);
+      this.ballCoreMat.color.setHex(this.activeTheme.hex.cream);
+      this.ballCoreMat.emissive.setHex(this.activeTheme.hex.accent);
       this.ballCoreMat.emissiveIntensity = 2.7;
-      this.ballLight.color.setHex(COLOR_LIME);
+      this.ballLight.color.setHex(this.activeTheme.hex.accent);
       this.ballLight.intensity = 34;
     } else {
       const tint =
-        ball.lastHitBy === 0 ? COLOR_CYAN : ball.lastHitBy === 1 ? COLOR_FUCHSIA : COLOR_LIME;
-      this.ballCoreMat.color.setHex(COLOR_CREAM);
+        ball.lastHitBy === 0 ? this.activeTheme.hex.p1 : ball.lastHitBy === 1 ? this.activeTheme.hex.p2 : this.activeTheme.hex.accent;
+      this.ballCoreMat.color.setHex(this.activeTheme.hex.cream);
       this.ballCoreMat.emissive.setHex(tint);
       this.ballCoreMat.emissiveIntensity = 1.85;
       this.ballLight.color.setHex(tint);
@@ -1444,12 +1509,12 @@ export class ChromaRenderer implements ScreenProjector {
     const posAttr = this.ballTrailGeo.attributes.position as THREE.BufferAttribute;
     const colAttr = this.ballTrailGeo.attributes.color as THREE.BufferAttribute;
     const trailHex = isOverdrive
-      ? COLOR_LIME
+      ? this.activeTheme.hex.accent
       : lastHitBy === 0
-        ? COLOR_CYAN
+        ? this.activeTheme.hex.p1
         : lastHitBy === 1
-          ? COLOR_FUCHSIA
-          : COLOR_CREAM;
+          ? this.activeTheme.hex.p2
+          : this.activeTheme.hex.cream;
     this.tempColor.setHex(trailHex);
 
     for (let i = 0; i < count; i++) {
