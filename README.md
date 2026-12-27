@@ -4,20 +4,24 @@
 
 # CHROMA COURT
 
-1v1 gravity tennis in the browser — bend the court with gravity waves to curve the ball in real time.
+1v1 gravity tennis in the browser.
 
-![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
-![Three.js WebGPU](https://img.shields.io/badge/Three.js-WebGPU-00F0FF?style=flat-square&logo=threedotjs&logoColor=black)
-![Rapier2D](https://img.shields.io/badge/Rapier2D-WASM-FF1E8E?style=flat-square)
-![WebRTC](https://img.shields.io/badge/WebRTC-P2P-C8FF00?style=flat-square)
+<p>
+  <img src="docs/badges/typescript.svg" alt="TypeScript" />
+  <img src="docs/badges/threejs-webgpu.svg" alt="Three.js WebGPU" />
+  <img src="docs/badges/rapier2d-wasm.svg" alt="Rapier2D WASM" />
+  <img src="docs/badges/webrtc-p2p.svg" alt="WebRTC P2P" />
+  <img src="docs/badges/bun.svg" alt="Bun" />
+  <img src="docs/badges/pwa.svg" alt="PWA" />
+</p>
 
 </div>
 
 ## About
 
-A fast 1v1 browser tennis game styled after Spider-Verse and Acid Pop. Two players face off across a split neon court, first to 5 points. You can smash the ball inside your glowing ring, dash outside it, and trigger gravity waves that warp the 3D grid floor and curve the ball mid-flight.
+CHROMA COURT is a 1v1 browser tennis game played to 5 points. Move across your half of the court, smash the ball when it enters your ring, or fire a gravity wave to bend the court floor and curve the ball mid-flight.
 
-Play solo against AI (`Chill`, `Pro`, `Master`), locally on one keyboard, or over LAN by sharing a room code or QR code (with desktop horizontal and mobile vertical views working together).
+Play solo against AI (`Chill`, `Pro`, `Master`), locally on one keyboard, or over LAN with a room code or QR code. Desktop uses a horizontal view and mobile uses a vertical view, and both can play against each other in the same match.
 
 ## Screenshots
 
@@ -67,12 +71,6 @@ For production on a single port (`:3000`):
 bun run build
 bun run start
 ```
-
-## Roadmap
-
-- [ ] Online rooms & quick matchmaking on Cloudflare Workers + Durable Objects (with optional AI warm-up while waiting)
-- [ ] Leaderboard on Cloudflare D1
-- [ ] Court mutators
 
 ## License
 
