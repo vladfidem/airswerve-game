@@ -1,8 +1,9 @@
-import { COMIC_CALLOUTS } from '../i18n/messages';
+import { COMIC_CALLOUTS, type ComicCalloutKey } from '../i18n/messages';
 import type { AccentColor, GameEvent } from '../game/types';
 
 export interface ActiveCallout {
   id: number;
+  key: ComicCalloutKey;
   text: string;
   x: number;
   y: number;
@@ -78,18 +79,19 @@ export class JuiceState {
         this.shake = Math.min(1.3, Math.max(this.shake, ev.shake));
         hitstopShake = Math.max(hitstopShake, ev.shake);
       } else if (ev.type === 'callout') {
-        const tilt = ((this.nextCalloutId % 3) - 1) * 7 - 4;
+        const tilt = ((this.nextCalloutId % 3) - 1) * 5 - 3;
         this.callouts.push({
           id: this.nextCalloutId++,
+          key: ev.key,
           text: COMIC_CALLOUTS[ev.key],
           x: ev.x,
           y: ev.y,
           color: ev.color,
           age: 0,
-          duration: 0.72,
+          duration: 0.56,
           tiltDeg: tilt,
         });
-        if (this.callouts.length > 8) {
+        if (this.callouts.length > 3) {
           this.callouts.shift();
         }
         impactX = ev.x;

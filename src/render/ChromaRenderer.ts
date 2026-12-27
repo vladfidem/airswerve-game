@@ -21,8 +21,11 @@ import {
   type GameSnapshot,
   type GravityWaveState,
   type GravityWellState,
+  type PlayerId,
+  type Vec2,
 } from '../game/types';
 import { sampleGravityField } from '../game/physics/GravityField';
+import { resolveCourtOrientation, type CourtOrientation } from '../input/orientationMath';
 import type { BurstRequest, JuiceState } from './JuiceState';
 import type { ScreenProjector } from './ComicCalloutLayer';
 
@@ -138,10 +141,19 @@ export class ChromaRenderer implements ScreenProjector {
   private serveShaftMat!: THREE.MeshBasicMaterial;
   private serveHeadMat!: THREE.MeshBasicMaterial;
 
-  // Pooled Gravity Wave & Well visual rings
+  // Pooled Gravity Wave & Well visual rings (slim, low-glare so ball & strike ring dominate)
   private waveVisuals = new Map<number, WaveRingVisual>();
   private wellVisuals = new Map<number, WellVortexVisual>();
-  private readonly sharedWaveRingGeo = new THREE.RingGeometry(0.93, 1.0, 56);
+  private readonly sharedWaveRingGeo = new THREE.RingGeometry(0.96, 1.0, 56);
+
+  // Cross-orientation camera & raycasting for mouse/touch court input
+  private localSide: PlayerId = 0;
+  private orientation: CourtOrientation = 'horizontal';
+  private baseCameraDist = 26.0;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly courtPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+  private readonly pointerNdc = new THREE.Vector2();
+  private readonly rayHit = new THREE.Vector3();
 
   // 3,600 GPU Instanced Particles
   private particleMesh!: THREE.InstancedMesh;
@@ -297,17 +309,17 @@ export class ChromaRenderer implements ScreenProjector {
     );
     const craterTone = mix(tslColor(COLOR_VIOLET), tslColor(COLOR_LIME), craterMask.mul(0.8));
 
-    const col0 = mix(baseBg, dotTone, dotMask.mul(0.55));
-    const col1 = mix(col0, gridTone, gridLine.mul(0.82));
+    const col0 = mix(baseBg, dotTone, dotMask.mul(0.5));
+    const col1 = mix(col0, gridTone, gridLine.mul(0.75));
     const col2 = mix(
       col1,
       crestTone,
-      crestMask.mul(0.82).add(gridLine.mul(crestMask).mul(0.5)).clamp(0, 1),
+      crestMask.mul(0.42).add(gridLine.mul(crestMask).mul(0.25)).clamp(0, 1),
     );
     const finalCol = mix(
       col2,
       craterTone,
-      craterMask.mul(0.85).add(gridLine.mul(craterMask).mul(0.5)).clamp(0, 1),
+      craterMask.mul(0.48).add(gridLine.mul(craterMask).mul(0.25)).clamp(0, 1),
     );
 
     floorMat.colorNode = finalCol;
@@ -316,12 +328,12 @@ export class ChromaRenderer implements ScreenProjector {
     this.floorMesh.position.z = -0.75;
     this.scene.add(this.floorMesh);
 
-    // Crisp wireframe overlay that physically bends & lights up with the GravityField
+    // Crisp wireframe overlay that physically bends with the GravityField (kept subtle for legibility)
     const wireMat = new THREE.MeshBasicMaterial({
       vertexColors: true,
       wireframe: true,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.24,
     });
     const wireMesh = new THREE.Mesh(this.floorGeo, wireMat);
     wireMesh.position.z = -0.72;
@@ -848,16 +860,83 @@ export class ChromaRenderer implements ScreenProjector {
     }
   }
 
+  setLocalSide(side: PlayerId): void {
+    if (this.localSide === side) return;
+    this.localSide = side;
+    this.resize();
+  }
+
+  getOrientation(): CourtOrientation {
+    return this.orientation;
+  }
+
+  unprojectToCourt(clientX: number, clientY: number): Vec2 | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    this.pointerNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hit = this.raycaster.ray.intersectPlane(this.courtPlane, this.rayHit);
+    if (!hit) return null;
+    return { x: hit.x, y: hit.y };
+  }
+
   resize(): void {
     if (this.disposed) return;
     this.width = Math.max(1, this.container.clientWidth);
     this.height = Math.max(1, this.container.clientHeight);
-    this.camera.aspect = this.width / this.height;
-    // Dynamically pull back camera on narrower/portrait viewports so the full 32×19 court fits
-    const aspectFit = Math.max(1, 1.58 / Math.max(0.6, this.camera.aspect));
-    this.camera.position.z = 26.0 * aspectFit;
+    this.orientation = resolveCourtOrientation(this.width, this.height, this.localSide);
+    const aspect = this.width / this.height;
+    this.camera.aspect = aspect;
+
+    // Exact perspective framing for 32×19 horizontal OR 19×32 vertical portrait court
+    const vFovRad = (this.camera.fov * Math.PI) / 180;
+    const tanHalfV = Math.tan(vFovRad * 0.5);
+    const tanHalfH = tanHalfV * aspect;
+
+    const courtSpanX = this.orientation === 'horizontal' ? ARENA_CONFIG.halfWidth * 2 + 2.6 : ARENA_CONFIG.halfHeight * 2 + 2.2;
+    const courtSpanY = this.orientation === 'horizontal' ? ARENA_CONFIG.halfHeight * 2 + 3.6 : ARENA_CONFIG.halfWidth * 2 + 8.5;
+
+    const distForV = (courtSpanY * 0.5) / Math.max(0.1, tanHalfV);
+    const distForH = (courtSpanX * 0.5) / Math.max(0.1, tanHalfH);
+    this.baseCameraDist = Math.max(25.5, distForV, distForH);
+
+    this.applyCameraPose(0, 0, 0, 0);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(this.width, this.height);
+  }
+
+  private applyCameraPose(trackX: number, trackY: number, shakeX: number, shakeY: number): void {
+    if (this.orientation === 'vertical-p1') {
+      // Cyan (-X) at bottom, Fuchsia (+X) at top
+      this.camera.up.set(1, 0, 0);
+      this.camera.position.set(
+        -4.4 + trackX + shakeX,
+        trackY + shakeY,
+        this.baseCameraDist,
+      );
+      this.camera.lookAt(trackX * 0.25, trackY * 0.25, 0);
+    } else if (this.orientation === 'vertical-p2') {
+      // Fuchsia (+X) at bottom, Cyan (-X) at top
+      this.camera.up.set(-1, 0, 0);
+      this.camera.position.set(
+        4.4 + trackX + shakeX,
+        trackY + shakeY,
+        this.baseCameraDist,
+      );
+      this.camera.lookAt(trackX * 0.25, trackY * 0.25, 0);
+    } else {
+      // Classic horizontal court: Cyan (-X) left, Fuchsia (+X) right
+      this.camera.up.set(0, 1, 0);
+      this.camera.position.set(
+        trackX + shakeX,
+        -5.4 + trackY + shakeY,
+        this.baseCameraDist,
+      );
+      this.camera.lookAt(trackX * 0.35, trackY * 0.35, 0);
+    }
   }
 
   project(worldX: number, worldY: number): { x: number; y: number; visible: boolean } {
@@ -871,14 +950,12 @@ export class ChromaRenderer implements ScreenProjector {
     if (this.disposed) return;
 
     this.uTime.value = snapshot.time;
-    this.uAberration.value = 0.0018 + juice.aberration * 0.017;
+    this.uAberration.value = 0.0014 + juice.aberration * 0.013;
 
     // Gentle camera parallax tracking toward ball + directional impact shake
-    const camTrackX = snapshot.ball.active ? snapshot.ball.x * 0.055 : 0;
-    const camTrackY = snapshot.ball.active ? snapshot.ball.y * 0.045 : 0;
-    this.camera.position.x = camTrackX + juice.shakeOffsetX;
-    this.camera.position.y = -5.8 + camTrackY + juice.shakeOffsetY;
-    this.camera.lookAt(camTrackX * 0.35, camTrackY * 0.35, 0);
+    const camTrackX = snapshot.ball.active ? snapshot.ball.x * 0.045 : 0;
+    const camTrackY = snapshot.ball.active ? snapshot.ball.y * 0.04 : 0;
+    this.applyCameraPose(camTrackX, camTrackY, juice.shakeOffsetX, juice.shakeOffsetY);
 
     // 1. Deform 68×42 Gravity Court grid directly from live GravityField waves & wells
     this.updateFloorDeformation(snapshot);
@@ -934,24 +1011,24 @@ export class ChromaRenderer implements ScreenProjector {
 
       if (hasField) {
         const sample = sampleGravityField(bx, by, waves, wells);
-        arr[ix + 2] = sample.heightZ;
+        arr[ix + 2] = sample.heightZ * 0.78;
 
-        if (sample.energy > 0.015) {
-          const e = Math.min(1.5, sample.energy);
+        if (sample.energy > 0.025) {
+          const e = Math.min(0.85, sample.energy * 0.55);
           if (sample.heightZ >= -0.02) {
-            // Wave crest glow: Cyan left / Fuchsia right + Acid Lime peak shimmer
+            // Subtle wave crest glow: Cyan left / Fuchsia right + soft Lime peak
             const left = bx < 0 ? 1 : 0;
-            const r = left ? 0.1 + e * 0.55 : 0.35 + e * 0.65;
-            const g = left ? 0.3 + e * 0.7 : 0.1 + e * 0.38;
-            const b = left ? 0.45 + e * 0.55 : 0.3 + e * 0.52;
+            const r = left ? 0.08 + e * 0.42 : 0.3 + e * 0.52;
+            const g = left ? 0.26 + e * 0.58 : 0.08 + e * 0.28;
+            const b = left ? 0.36 + e * 0.48 : 0.24 + e * 0.44;
             cols[ix] = Math.min(1, r);
             cols[ix + 1] = Math.min(1, g);
             cols[ix + 2] = Math.min(1, b);
           } else {
-            // Gravity well crater glow: deep Violet-Lime vortex
-            cols[ix] = Math.min(1, 0.45 + e * 0.45);
-            cols[ix + 1] = Math.min(1, 0.18 + e * 0.82);
-            cols[ix + 2] = Math.min(1, 0.65 - Math.min(0.45, e * 0.3));
+            // Calm gravity well crater glow: deep Violet-Lime vortex
+            cols[ix] = Math.min(1, 0.32 + e * 0.35);
+            cols[ix + 1] = Math.min(1, 0.14 + e * 0.62);
+            cols[ix + 2] = Math.min(1, 0.5 - Math.min(0.3, e * 0.2));
           }
         } else {
           this.setBaseFloorVertexColor(ix, bx);
@@ -976,7 +1053,7 @@ export class ChromaRenderer implements ScreenProjector {
         const mat = new THREE.MeshBasicMaterial({
           color: accentToHex(w.color),
           transparent: true,
-          opacity: 0.75,
+          opacity: 0.36,
           side: THREE.DoubleSide,
           depthWrite: false,
         });
@@ -990,7 +1067,7 @@ export class ChromaRenderer implements ScreenProjector {
       vis.mesh.position.set(w.x, w.y, -0.5);
       const r = Math.max(0.35, w.radius);
       vis.mesh.scale.set(r, r, 1);
-      vis.mat.opacity = Math.min(0.85, life * 0.72 * Math.min(1.4, w.strength));
+      vis.mat.opacity = Math.min(0.38, life * 0.36 * Math.min(1.2, w.strength));
     }
 
     for (const [id, vis] of this.waveVisuals) {
@@ -1015,33 +1092,33 @@ export class ChromaRenderer implements ScreenProjector {
         const coreMat = new THREE.MeshBasicMaterial({
           color: 0x05020d,
           transparent: true,
-          opacity: 0.75,
+          opacity: 0.45,
           side: THREE.DoubleSide,
           depthWrite: false,
         });
-        const core = new THREE.Mesh(new THREE.CircleGeometry(well.radius * 0.42, 24), coreMat);
+        const core = new THREE.Mesh(new THREE.CircleGeometry(well.radius * 0.34, 24), coreMat);
 
         const outerMat = new THREE.MeshBasicMaterial({
           color: hex,
           transparent: true,
-          opacity: 0.75,
+          opacity: 0.42,
           side: THREE.DoubleSide,
           depthWrite: false,
         });
         const outerRing = new THREE.Mesh(
-          new THREE.RingGeometry(well.radius * 0.52, well.radius * 0.62, 32),
+          new THREE.RingGeometry(well.radius * 0.42, well.radius * 0.48, 32),
           outerMat,
         );
 
         const innerMat = new THREE.MeshBasicMaterial({
           color: COLOR_LIME,
           transparent: true,
-          opacity: 0.68,
+          opacity: 0.38,
           side: THREE.DoubleSide,
           depthWrite: false,
         });
         const innerRing = new THREE.Mesh(
-          new THREE.RingGeometry(well.radius * 0.25, well.radius * 0.33, 6),
+          new THREE.RingGeometry(well.radius * 0.2, well.radius * 0.25, 6),
           innerMat,
         );
         innerRing.position.z = 0.03;
@@ -1055,14 +1132,14 @@ export class ChromaRenderer implements ScreenProjector {
       const life = Math.max(0, 1 - well.age / Math.max(0.001, well.duration));
       const fadeIn = Math.min(1, well.age / 0.08);
       const alpha = life * fadeIn;
-      const pulse = 1 + Math.sin(time * 12 + well.id) * 0.06;
+      const pulse = 1 + Math.sin(time * 10 + well.id) * 0.04;
 
-      vis.group.position.set(well.x, well.y, -0.58 - well.depth * 0.22 * alpha);
-      vis.group.scale.setScalar(pulse * (0.75 + 0.25 * fadeIn));
-      vis.innerRing.rotation.z = -time * 3.8 * (well.owner === 1 ? -1 : 1);
-      vis.outerMat.opacity = 0.72 * alpha;
-      vis.innerMat.opacity = 0.68 * alpha;
-      vis.coreMat.opacity = 0.72 * alpha;
+      vis.group.position.set(well.x, well.y, -0.58 - well.depth * 0.18 * alpha);
+      vis.group.scale.setScalar(pulse * (0.78 + 0.22 * fadeIn));
+      vis.innerRing.rotation.z = -time * 3.2 * (well.owner === 1 ? -1 : 1);
+      vis.outerMat.opacity = 0.42 * alpha;
+      vis.innerMat.opacity = 0.38 * alpha;
+      vis.coreMat.opacity = 0.45 * alpha;
     }
 
     for (const [id, vis] of this.wellVisuals) {
