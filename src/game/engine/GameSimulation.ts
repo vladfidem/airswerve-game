@@ -69,6 +69,11 @@ export class GameSimulation {
 
   private score: [number, number] = [0, 0];
   private maxRallySpeed = 1.0;
+  private longestRally = 0;
+  private perfects: [number, number] = [0, 0];
+  private smashes: [number, number] = [0, 0];
+  private wavesUsed: [number, number] = [0, 0];
+  private clashes = 0;
 
   private playerMeta: [PlayerMeta, PlayerMeta];
   private ballHitCooldown: [number, number] = [0, 0];
@@ -150,6 +155,11 @@ export class GameSimulation {
     this.time = 0;
     this.score = [0, 0];
     this.maxRallySpeed = 1.0;
+    this.longestRally = 0;
+    this.perfects = [0, 0];
+    this.smashes = [0, 0];
+    this.wavesUsed = [0, 0];
+    this.clashes = 0;
     this.nextServeDir = 1;
     this.events = [];
     this.playerMeta = [this.createPlayerMeta(1, 0), this.createPlayerMeta(-1, 0)];
@@ -482,6 +492,11 @@ export class GameSimulation {
       this.ballState.rallyCount++;
       this.ballState.overdrive = this.ballState.speedMultiplier >= 2.0;
       this.maxRallySpeed = Math.max(this.maxRallySpeed, this.ballState.speedMultiplier);
+      this.longestRally = Math.max(this.longestRally, this.ballState.rallyCount);
+      this.smashes[id]++;
+      if (isPerfect) {
+        this.perfects[id]++;
+      }
 
       // Directional SMASH aim: hold Up/Down to slice sharply into corners
       const dirX = id === 0 ? 1 : -1;
@@ -580,6 +595,7 @@ export class GameSimulation {
 
     meta.waveCooldown = this.config.waveCooldown;
     meta.hitFlash = 0.8;
+    this.wavesUsed[id]++;
 
     // Expanding gravity wave crossing the entire court
     this.field.spawnWave(p.x, p.y, id, 1.2, { maxRadius: 28, color });
@@ -599,6 +615,7 @@ export class GameSimulation {
   }
 
   private handleGravityClash(x: number, y: number, strength: number): void {
+    this.clashes++;
     this.emit({
       type: 'hitstop',
       durationMs: 42,
@@ -670,6 +687,7 @@ export class GameSimulation {
         this.ballState.rallyCount++;
         this.ballState.overdrive = this.ballState.speedMultiplier >= 2.0;
         this.maxRallySpeed = Math.max(this.maxRallySpeed, this.ballState.speedMultiplier);
+        this.longestRally = Math.max(this.longestRally, this.ballState.rallyCount);
 
         const dirX = id === 0 ? 1 : -1;
         const dirY = clamp((ball.y - p.y) * 0.52 + p.vy * 0.035, -0.68, 0.68);
@@ -791,6 +809,14 @@ export class GameSimulation {
       winner: this.winner,
       maxRallySpeed: this.maxRallySpeed,
       aiDifficulty: this.aiDifficulty,
+      stats: {
+        maxBallSpeed: this.maxRallySpeed,
+        longestRally: this.longestRally,
+        perfects: [this.perfects[0], this.perfects[1]],
+        smashes: [this.smashes[0], this.smashes[1]],
+        wavesUsed: [this.wavesUsed[0], this.wavesUsed[1]],
+        clashes: this.clashes,
+      },
     };
   }
 

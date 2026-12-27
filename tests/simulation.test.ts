@@ -71,6 +71,9 @@ describe('GameSimulation — CHROMA COURT (Gravity Tennis)', () => {
       expect(snap.ball.vx).toBeGreaterThan(12);
       expect(snap.ball.vy).toBeGreaterThan(6);
       expect(snap.ball.speedMultiplier).toBeGreaterThanOrEqual(1.28);
+      expect(snap.stats.smashes[0]).toBe(1);
+      expect(snap.stats.longestRally).toBeGreaterThanOrEqual(1);
+      expect(snap.stats.maxBallSpeed).toBeCloseTo(snap.ball.speedMultiplier, 4);
       expect(snap.wells.length).toBeGreaterThanOrEqual(1);
       expect(events.some((e) => e.type === 'hitstop' && e.durationMs >= 40)).toBe(true);
       expect(

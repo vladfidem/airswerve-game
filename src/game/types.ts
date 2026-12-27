@@ -131,6 +131,15 @@ export type GameEvent =
   | { type: 'burst'; x: number; y: number; count: number; color: AccentColor; speed: number }
   | { type: 'sfx'; sound: SfxSound; intensity: number; pitchStep?: number };
 
+export interface MatchStats {
+  maxBallSpeed: number;
+  longestRally: number;
+  perfects: [number, number];
+  smashes: [number, number];
+  wavesUsed: [number, number];
+  clashes: number;
+}
+
 export interface GameSnapshot {
   tick: number;
   time: number;
@@ -146,4 +155,5 @@ export interface GameSnapshot {
   winner: PlayerId | null;
   maxRallySpeed: number;
   aiDifficulty: AiDifficulty;
+  stats: MatchStats;
 }

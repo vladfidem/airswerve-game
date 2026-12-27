@@ -55,6 +55,14 @@ function makeSnapshot(overrides?: Partial<GameSnapshot>): GameSnapshot {
     winner: null,
     maxRallySpeed: 1.0,
     aiDifficulty: 'pro',
+    stats: {
+      maxBallSpeed: 1.0,
+      longestRally: 0,
+      perfects: [0, 0],
+      smashes: [0, 0],
+      wavesUsed: [0, 0],
+      clashes: 0,
+    },
     ...overrides,
   };
 }
