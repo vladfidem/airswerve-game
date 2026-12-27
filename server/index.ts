@@ -85,6 +85,11 @@ const server = Bun.serve<WsData>({
       const filePath = path.join(DIST_DIR, safePath);
       const file = Bun.file(filePath);
       if (await file.exists()) {
+        if (safePath.endsWith('.webmanifest')) {
+          return new Response(file, {
+            headers: { 'Content-Type': 'application/manifest+json; charset=utf-8' },
+          });
+        }
         return new Response(file);
       }
       const fallback = Bun.file(path.join(DIST_DIR, 'index.html'));

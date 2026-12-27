@@ -76,5 +76,11 @@ describe('i18n message resources — CHROMA COURT', () => {
     expect(t('uk', 'padWave')).toBe('ХВИЛЯ');
     expect(t('uk', 'hudWaveReady')).toBe('ХВИЛЯ ГОТОВА');
     expect(t('uk', 'playLocal')).toBe('Удвох на 1 ПК');
+    expect(t('uk', 'aiAcid')).toBe('Майстер');
+    expect(t('en', 'aiAcid')).toBe('Master');
+    expect(t('uk', 'lanQrScreenTab')).toBe('Екран');
+    expect(t('uk', 'lanQrPadTab')).toBe('Геймпад');
+    expect(t('en', 'lanQrScreenTab')).toBe('Screen');
+    expect(t('en', 'lanQrPadTab')).toBe('Gamepad');
   });
 });

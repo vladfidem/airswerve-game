@@ -16,6 +16,7 @@ import { ComicCalloutLayer } from '../render/ComicCalloutLayer';
 import { SynthwaveAudio } from '../audio/SynthwaveAudio';
 import { LocalInputManager } from '../input/LocalInputManager';
 import { PointerInput } from '../input/PointerInput';
+import { detectDeviceProfile, type DeviceProfile } from '../input/deviceProfile';
 import { resolveCourtOrientation, type CourtOrientation } from '../input/orientationMath';
 import {
   LanTransport,
@@ -49,6 +50,7 @@ export class AppController {
   private playMode: PlayMode = 'bot';
   private view: UiView = 'lobby';
   private activeModal: ActiveModal = 'none';
+  private lastHelpDevice: DeviceProfile = 'desktop';
   private localMenuOpen = false;
   private modalReturnToPause = false;
 
@@ -95,6 +97,12 @@ export class AppController {
 
   private readonly onResize = () => {
     this.renderer?.resize();
+    if (this.activeModal === 'how-to-play') {
+      const next = detectDeviceProfile();
+      if (next !== this.lastHelpDevice) {
+        this.renderUi();
+      }
+    }
   };
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
@@ -554,6 +562,21 @@ export class AppController {
   private renderModalHtml(): string {
     const loc = this.locale;
     if (this.activeModal === 'how-to-play') {
+      const device = detectDeviceProfile();
+      this.lastHelpDevice = device;
+      const controlsHtml =
+        device === 'touch'
+          ? `
+              <p>${t(loc, 'controlsTouchTip')}</p>
+              <p style="color:var(--toxic-lime);">${t(loc, 'controlsGamepadHint')}</p>
+            `
+          : `
+              <p>${t(loc, 'controlsMouseTip')}</p>
+              <p>${t(loc, 'controlsP1')}</p>
+              <p>${t(loc, 'controlsP2')}</p>
+              <p style="color:var(--toxic-lime);">${t(loc, 'controlsGamepadHint')}</p>
+            `;
+
       return `
         <div class="center-modal" data-modal-backdrop>
           <div class="halftone-panel modal-card modal-card--wide" role="dialog" aria-modal="true" aria-label="${t(loc, 'howToPlayTitle')}">
@@ -585,11 +608,7 @@ export class AppController {
 
             <div class="modal-controls-box">
               <div class="hud-metric-label">${t(loc, 'controlsTitle')}</div>
-              <p>${t(loc, 'controlsMouseTip')}</p>
-              <p>${t(loc, 'controlsTouchTip')}</p>
-              <p>${t(loc, 'controlsP1')}</p>
-              <p>${t(loc, 'controlsP2')}</p>
-              <p style="color:var(--toxic-lime);">${t(loc, 'controlsGamepadHint')}</p>
+              ${controlsHtml}
             </div>
 
             <div class="modal-actions">
