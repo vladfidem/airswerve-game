@@ -1,4 +1,4 @@
-# CHROMA COURT — Gravity Tennis (`v2.0.0`)
+# CHROMA COURT — Gravity Tennis (`v2.1.0`)
 
 Hyper-juicy 1v1 **Spider-Verse × Acid Pop** gravity tennis (Solo vs AI / Local 2P / LAN WebRTC + QR Phone Gamepad) where **expanding gravity waves and court craters visibly warp the 3D arena floor and physically curve the ball in real time**.
 
@@ -37,10 +37,12 @@ bun run typecheck
 bun run build
 ```
 
-## Controls (Local PC)
+## Controls (Desktop & Mobile)
 
+- **Mouse (Solo & LAN)**: Move cursor to steer · `Left Click` — `SMASH` / Dive Dash · `Right Click` — `WAVE`
+- **Mobile Portrait Court**: Automatically rotates vertically so you are always at the bottom (even against a horizontal Desktop host over LAN!). Drag anywhere on the court to move, tap bottom `SMASH` / `WAVE` buttons.
 - **Player 1 (Cyan)**: `W A S D` — Move, `Space` — `SMASH` (in lime ring) / Dive Dash (outside), `Left Shift` / `E` — `WAVE`
-- **Player 2 (Fuchsia)**: `Arrows` — Move, `Enter` — `SMASH` / Dive Dash, `/` or `Right Shift` — `WAVE`
+- **Player 2 (Fuchsia, Local 2P)**: `Arrows` — Move, `Enter` — `SMASH` / Dive Dash, `/` or `Right Shift` — `WAVE`
 - **Solo vs AI**: Both `WASD` and `Arrows` work for Player 1
 - **USB / Bluetooth Gamepad**: Left Stick — Move, `A` / `RB` — `SMASH`, `B` / `LB` — `WAVE`
-- **Pause**: `Esc`
+- **Pause / Settings / Language / Sound / How to Play**: `Esc` or `❚❚` button

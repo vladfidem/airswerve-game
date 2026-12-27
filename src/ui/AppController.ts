@@ -15,6 +15,8 @@ import { JuiceState } from '../render/JuiceState';
 import { ComicCalloutLayer } from '../render/ComicCalloutLayer';
 import { SynthwaveAudio } from '../audio/SynthwaveAudio';
 import { LocalInputManager } from '../input/LocalInputManager';
+import { PointerInput } from '../input/PointerInput';
+import { resolveCourtOrientation, type CourtOrientation } from '../input/orientationMath';
 import {
   LanTransport,
   fetchLanInfo,
@@ -26,6 +28,7 @@ import { detectDefaultLocale, t, type Locale } from '../i18n/messages';
 import { PhoneGamepadView } from './PhoneGamepadView';
 
 type UiView = 'lobby' | 'lan-host' | 'lan-join' | 'playing' | 'pad';
+type ActiveModal = 'none' | 'how-to-play' | 'settings';
 
 export class AppController {
   private readonly stageEl: HTMLElement;
@@ -38,17 +41,26 @@ export class AppController {
   private readonly juice = new JuiceState();
   private readonly audio = new SynthwaveAudio();
   private readonly input = new LocalInputManager();
+  private pointer: PointerInput | null = null;
   private readonly bot = new BotController(1, 'pro');
 
   private locale: Locale = detectDefaultLocale();
   private aiDifficulty: AiDifficulty = 'pro';
   private playMode: PlayMode = 'bot';
   private view: UiView = 'lobby';
+  private activeModal: ActiveModal = 'none';
+  private localMenuOpen = false;
+  private modalReturnToPause = false;
+
+  // On-screen mobile thumb button states
+  private touchSmash = false;
+  private touchWave = false;
 
   // LAN session state
   private lan: LanTransport | null = null;
   private lanInfo: LanInfo | null = null;
   private roomCode = '';
+  private lanQrRole: GuestRole = 'screen';
   private lanPeerConnected = false;
   private lanGuestRole: GuestRole | null = null;
   private lanChannel: TransportChannel = 'none';
@@ -74,6 +86,11 @@ export class AppController {
     waveLabel?: HTMLElement;
     waveFill?: HTMLElement;
     netBadge?: HTMLElement;
+    touchSmashBtn?: HTMLElement;
+    touchSmashSub?: HTMLElement;
+    touchWaveBtn?: HTMLElement;
+    touchWaveFill?: HTMLElement;
+    touchWaveSub?: HTMLElement;
   } = {};
 
   private readonly onResize = () => {
@@ -81,11 +98,17 @@ export class AppController {
   };
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
-    if (e.code === 'Escape' && this.view === 'playing' && this.playMode !== 'lan-client') {
-      const snap = this.sim.getSnapshot();
-      if (snap.status === 'playing' || snap.status === 'serve' || snap.status === 'paused') {
-        this.sim.setPaused(snap.status !== 'paused');
+    if (e.code === 'Escape') {
+      if (this.activeModal !== 'none') {
+        this.activeModal = 'none';
+        if (this.modalReturnToPause) {
+          this.modalReturnToPause = false;
+        }
         this.renderUi();
+        return;
+      }
+      if (this.view === 'playing') {
+        this.togglePauseMenu();
       }
     }
   };
@@ -118,7 +141,11 @@ export class AppController {
     });
     try {
       this.renderer = await ChromaRenderer.create(this.stageEl);
+      this.renderer.setLocalSide(0);
       this.renderer.resize();
+      this.pointer = new PointerInput(this.stageEl, (cx, cy) =>
+        this.renderer ? this.renderer.unprojectToCourt(cx, cy) : null,
+      );
     } catch {
       this.renderer = null;
     }
@@ -135,7 +162,7 @@ export class AppController {
       }
     });
 
-    // Direct 2nd-laptop join via URL (?join=XXXX&role=screen)
+    // Direct 2nd-device join via URL (?join=XXXX&role=screen)
     if (joinParam) {
       const code = normalizeRoomCode(joinParam);
       if (code) {
@@ -150,6 +177,30 @@ export class AppController {
 
     this.lastFrameMs = performance.now();
     this.rafId = requestAnimationFrame(this.frameLoop);
+  }
+
+  private getCurrentOrientation(): CourtOrientation {
+    if (this.renderer) {
+      return this.renderer.getOrientation();
+    }
+    const localSide = this.playMode === 'lan-client' ? 1 : 0;
+    return resolveCourtOrientation(window.innerWidth, window.innerHeight, localSide);
+  }
+
+  private togglePauseMenu(): void {
+    if (this.playMode === 'lan-client') {
+      this.localMenuOpen = !this.localMenuOpen;
+      this.renderUi();
+      return;
+    }
+    const snap = this.sim.getSnapshot();
+    if (snap.status === 'playing' || snap.status === 'serve' || snap.status === 'paused') {
+      this.sim.setPaused(snap.status !== 'paused');
+      this.pointer?.resetTriggers();
+      this.touchSmash = false;
+      this.touchWave = false;
+      this.renderUi();
+    }
   }
 
   private enterPhonePad(code: string): void {
@@ -171,6 +222,29 @@ export class AppController {
     });
   }
 
+  private readLocalSinglePlayerInput(snapshot: GameSnapshot, localSide: 0 | 1): PlayerInput {
+    const orientation = this.getCurrentOrientation();
+    const kbHasMove = this.input.hasMovementInput(true);
+    if (kbHasMove) {
+      this.pointer?.clearMouseFollow();
+    }
+
+    const kb = this.input.readPlayer1(true, orientation);
+    const playerPos = snapshot.players[localSide];
+    const ptr =
+      this.pointer && !this.localMenuOpen && snapshot.status !== 'paused'
+        ? this.pointer.readPointer({ x: playerPos.x, y: playerPos.y }, orientation)
+        : { hasTarget: false, moveX: 0, moveY: 0, smash: false, wave: false };
+
+    const usePointerMove = !kbHasMove && ptr.hasTarget;
+    return {
+      moveX: usePointerMove ? ptr.moveX : kb.moveX,
+      moveY: usePointerMove ? ptr.moveY : kb.moveY,
+      smash: kb.smash || ptr.smash || this.touchSmash,
+      wave: kb.wave || ptr.wave || this.touchWave,
+    };
+  }
+
   private readonly frameLoop = (nowMs: number) => {
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
@@ -179,11 +253,14 @@ export class AppController {
     let snapshot: GameSnapshot;
 
     if (this.playMode === 'lan-client' && this.view === 'playing') {
-      // Guest laptop sends P2 input and renders authoritative host snapshot
+      // Guest device (vertical phone OR horizontal laptop) streams P2 input & renders host snapshot
+      snapshot = this.remoteSnapshot ?? this.sim.getSnapshot();
       this.netSendAccum += dt;
       if (this.netSendAccum >= 1 / 60) {
         this.netSendAccum = 0;
-        const p2Inp = this.input.readPlayer1(true);
+        const p2Inp = this.localMenuOpen
+          ? ZERO_INPUT
+          : this.readLocalSinglePlayerInput(snapshot, 1);
         this.lan?.sendPacket({
           t: 'in',
           input: p2Inp,
@@ -191,7 +268,6 @@ export class AppController {
           ts: nowMs,
         });
       }
-      snapshot = this.remoteSnapshot ?? this.sim.getSnapshot();
     } else {
       // Local / Bot / LAN Host authoritative 120 Hz fixed-timestep simulation
       if (!simFrozen) {
@@ -212,15 +288,21 @@ export class AppController {
         }
 
         if (collectedEvents.length > 0) {
-          this.juice.ingest(collectedEvents);
-          this.audio.ingestEvents(collectedEvents);
+          const filtered =
+            this.view === 'playing'
+              ? collectedEvents
+              : collectedEvents.filter((e) => e.type !== 'callout');
+          if (filtered.length > 0) {
+            this.juice.ingest(filtered);
+            this.audio.ingestEvents(filtered);
+          }
           this.broadcastHostPackets(collectedEvents, nowMs);
         }
       }
 
       snapshot = this.sim.getSnapshot();
 
-      // Stream state to LAN guest (phone pad or 2nd laptop screen) at 60 Hz
+      // Stream state to LAN guest (vertical phone screen, 2nd laptop, or pad) at 60 Hz
       if (this.playMode === 'lan-host' && this.lan?.isPeerConnected()) {
         this.netSendAccum += dt;
         if (this.netSendAccum >= 1 / 60) {
@@ -233,7 +315,11 @@ export class AppController {
     this.audio.updateContinuous(snapshot);
     if (this.renderer) {
       this.renderer.render(snapshot, this.juice, dt);
-      this.callouts.sync(this.juice.callouts, this.renderer);
+      if (this.view === 'playing') {
+        this.callouts.sync(this.juice.callouts, this.renderer, this.locale);
+      } else {
+        this.callouts.clear();
+      }
     }
 
     if (this.view === 'playing') {
@@ -250,20 +336,19 @@ export class AppController {
   };
 
   private resolveInputs(): [PlayerInput, PlayerInput] {
-    if (this.view !== 'playing') {
+    if (this.view !== 'playing' || this.activeModal !== 'none') {
       return [ZERO_INPUT, ZERO_INPUT];
     }
+    const snap = this.sim.getSnapshot();
     if (this.playMode === 'local') {
-      return [this.input.readPlayer1(false), this.input.readPlayer2()];
+      return [this.input.readPlayer1(false, 'horizontal'), this.input.readPlayer2()];
     }
     if (this.playMode === 'bot') {
-      return [this.input.readPlayer1(true), this.bot.computeInput(this.sim.getSnapshot())];
+      return [this.readLocalSinglePlayerInput(snap, 0), this.bot.computeInput(snap)];
     }
     if (this.playMode === 'lan-host') {
-      const p2 = this.lanPeerConnected
-        ? this.remoteP2Input
-        : this.bot.computeInput(this.sim.getSnapshot());
-      return [this.input.readPlayer1(true), p2];
+      const p2 = this.lanPeerConnected ? this.remoteP2Input : this.bot.computeInput(snap);
+      return [this.readLocalSinglePlayerInput(snap, 0), p2];
     }
     return [ZERO_INPUT, ZERO_INPUT];
   }
@@ -304,7 +389,16 @@ export class AppController {
     this.audio.unlock();
     this.playMode = playMode;
     this.view = 'playing';
+    this.activeModal = 'none';
+    this.localMenuOpen = false;
+    this.modalReturnToPause = false;
+    this.touchSmash = false;
+    this.touchWave = false;
+    this.pointer?.resetTriggers();
+    this.pointer?.clearMouseFollow();
+    this.renderer?.setLocalSide(playMode === 'lan-client' ? 1 : 0);
     this.bot.setDifficulty(this.aiDifficulty);
+    this.juice.reset();
     this.callouts.clear();
     this.sim.reset({ status: 'serve', aiDifficulty: this.aiDifficulty });
     this.lastHudStatus = 'serve';
@@ -314,8 +408,16 @@ export class AppController {
   private returnToLobby(): void {
     this.closeLan();
     this.view = 'lobby';
+    this.activeModal = 'none';
+    this.localMenuOpen = false;
+    this.modalReturnToPause = false;
     this.playMode = 'bot';
     this.remoteSnapshot = null;
+    this.touchSmash = false;
+    this.touchWave = false;
+    this.pointer?.resetTriggers();
+    this.renderer?.setLocalSide(0);
+    this.juice.reset();
     this.callouts.clear();
     this.sim.reset({ status: 'attract', aiDifficulty: this.aiDifficulty });
     this.lastHudStatus = 'attract';
@@ -337,7 +439,9 @@ export class AppController {
     this.audio.unlock();
     this.closeLan();
     this.view = 'lan-host';
+    this.activeModal = 'none';
     this.playMode = 'lan-host';
+    this.lanQrRole = 'screen';
     this.renderUi();
 
     this.lan = new LanTransport({
@@ -400,14 +504,18 @@ export class AppController {
     this.roomCode = code;
     this.playMode = 'lan-client';
     this.view = 'lan-join';
+    this.activeModal = 'none';
     this.lanError = '';
+    this.renderer?.setLocalSide(1);
     this.renderUi();
 
     this.lan = new LanTransport({
       onJoined: () => {
         this.lanPeerConnected = true;
         this.view = 'playing';
+        this.localMenuOpen = false;
         this.lastHudStatus = 'serve';
+        this.renderer?.setLocalSide(1);
         this.renderUi();
       },
       onTransportChange: (ch) => {
@@ -443,26 +551,88 @@ export class AppController {
     });
   }
 
-  private renderUtilityButtons(): string {
+  private renderModalHtml(): string {
     const loc = this.locale;
-    const gpuLabel =
-      this.renderer?.getBackendLabel() === 'webgpu'
-        ? t(loc, 'hudWebGpu')
-        : t(loc, 'hudWebGl');
-    const audioLabel = this.audio.isMuted() ? t(loc, 'hudAudioOff') : t(loc, 'hudAudioOn');
+    if (this.activeModal === 'how-to-play') {
+      return `
+        <div class="center-modal" data-modal-backdrop>
+          <div class="halftone-panel modal-card modal-card--wide" role="dialog" aria-modal="true" aria-label="${t(loc, 'howToPlayTitle')}">
+            <h2 class="modal-title" style="color:var(--volt-cyan);">${t(loc, 'howToPlayTitle')}</h2>
 
-    return `
-      <div class="hud-cluster hud-cluster--right">
-        <span class="badge">${gpuLabel}</span>
-        <button type="button" class="btn btn--compact" data-act="toggle-locale">${loc === 'uk' ? 'UA / EN' : 'EN / UA'}</button>
-        <button type="button" class="btn btn--compact" data-act="toggle-audio">${audioLabel}</button>
-        ${
-          this.view === 'playing' && this.playMode !== 'lan-client'
-            ? `<button type="button" class="btn btn--compact" data-act="pause">${t(loc, 'hudPause')}</button>`
-            : ''
-        }
-      </div>
-    `;
+            <div class="modal-rules-list">
+              <div class="modal-rule-row modal-rule-row--cyan">
+                <span class="rule-step">01</span>
+                <div>
+                  <div class="rule-title">${t(loc, 'ruleMoveSmash')}</div>
+                  <p class="rule-desc">${t(loc, 'ruleMoveSmashDesc')}</p>
+                </div>
+              </div>
+              <div class="modal-rule-row modal-rule-row--lime">
+                <span class="rule-step">02</span>
+                <div>
+                  <div class="rule-title">${t(loc, 'ruleWave')}</div>
+                  <p class="rule-desc">${t(loc, 'ruleWaveDesc')}</p>
+                </div>
+              </div>
+              <div class="modal-rule-row modal-rule-row--fuchsia">
+                <span class="rule-step">03</span>
+                <div>
+                  <div class="rule-title">${t(loc, 'ruleWin')}</div>
+                  <p class="rule-desc">${t(loc, 'ruleWinDesc')}</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="modal-controls-box">
+              <div class="hud-metric-label">${t(loc, 'controlsTitle')}</div>
+              <p>${t(loc, 'controlsMouseTip')}</p>
+              <p>${t(loc, 'controlsTouchTip')}</p>
+              <p>${t(loc, 'controlsP1')}</p>
+              <p>${t(loc, 'controlsP2')}</p>
+              <p style="color:var(--toxic-lime);">${t(loc, 'controlsGamepadHint')}</p>
+            </div>
+
+            <div class="modal-actions">
+              <button type="button" class="btn btn--lime" data-act="close-modal">${t(loc, 'closeBtn')}</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (this.activeModal === 'settings') {
+      const soundOn = !this.audio.isMuted();
+      return `
+        <div class="center-modal" data-modal-backdrop>
+          <div class="halftone-panel modal-card" role="dialog" aria-modal="true" aria-label="${t(loc, 'settingsTitle')}">
+            <h2 class="modal-title" style="color:var(--toxic-lime);">${t(loc, 'settingsTitle')}</h2>
+
+            <div class="settings-rows">
+              <div class="settings-row">
+                <span class="settings-label">${t(loc, 'languageLabel')}</span>
+                <div class="difficulty-pills">
+                  <button type="button" class="diff-pill ${loc === 'uk' ? 'diff-pill--active-pro' : ''}" data-act="set-lang-uk">${t(loc, 'languageUk')}</button>
+                  <button type="button" class="diff-pill ${loc === 'en' ? 'diff-pill--active-chill' : ''}" data-act="set-lang-en">${t(loc, 'languageEn')}</button>
+                </div>
+              </div>
+
+              <div class="settings-row">
+                <span class="settings-label">${t(loc, 'soundLabel')}</span>
+                <button type="button" class="btn btn--compact ${soundOn ? 'btn--lime' : ''}" data-act="toggle-audio">
+                  ${soundOn ? t(loc, 'hudAudioOn') : t(loc, 'hudAudioOff')}
+                </button>
+              </div>
+            </div>
+
+            <div class="modal-actions">
+              <button type="button" class="btn btn--cyan" data-act="close-modal">${t(loc, 'closeBtn')}</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    return '';
   }
 
   private renderUi(): void {
@@ -494,45 +664,12 @@ export class AppController {
       .join('');
 
     this.uiRoot.innerHTML = `
-      <div class="top-bar top-bar--lobby">
-        <div class="hud-cluster"></div>
-        ${this.renderUtilityButtons()}
-      </div>
-
       <main class="lobby-screen">
         <div class="lobby-shell">
           <header class="hero-header">
-            <div class="hero-title-row">
-              <h1 class="hero-title">${t(loc, 'appTitle')}</h1>
-              <p class="hero-sub">${t(loc, 'appSubtitle')}</p>
-            </div>
+            <h1 class="hero-title">${t(loc, 'appTitle')}</h1>
+            <p class="hero-sub">${t(loc, 'appSubtitle')}</p>
           </header>
-
-          <section class="rules-strip" aria-label="How to play">
-            <article class="halftone-panel rule-card rule-card--cyan">
-              <div class="rule-head">
-                <span class="rule-step">01</span>
-                <span class="rule-title">${t(loc, 'ruleMoveSmash')}</span>
-              </div>
-              <p class="rule-desc">${t(loc, 'ruleMoveSmashDesc')}</p>
-            </article>
-
-            <article class="halftone-panel rule-card rule-card--lime">
-              <div class="rule-head">
-                <span class="rule-step">02</span>
-                <span class="rule-title">${t(loc, 'ruleWave')}</span>
-              </div>
-              <p class="rule-desc">${t(loc, 'ruleWaveDesc')}</p>
-            </article>
-
-            <article class="halftone-panel rule-card rule-card--fuchsia">
-              <div class="rule-head">
-                <span class="rule-step">03</span>
-                <span class="rule-title">${t(loc, 'ruleWin')}</span>
-              </div>
-              <p class="rule-desc">${t(loc, 'ruleWinDesc')}</p>
-            </article>
-          </section>
 
           <section class="halftone-panel launch-deck">
             <div class="difficulty-bar">
@@ -550,16 +687,16 @@ export class AppController {
             </div>
           </section>
 
-          <footer class="halftone-panel controls-strip">
-            <span>${t(loc, 'controlsP1')}</span>
-            <span>${t(loc, 'controlsP2')}</span>
-            <span style="color:var(--toxic-lime);">${t(loc, 'controlsGamepadHint')}</span>
-          </footer>
+          <div class="lobby-utility-row">
+            <button type="button" class="btn btn--compact" data-act="open-help">? ${t(loc, 'howToPlayBtn')}</button>
+            <button type="button" class="btn btn--compact" data-act="open-settings">⚙ ${t(loc, 'settingsBtn')}</button>
+          </div>
         </div>
       </main>
+      ${this.renderModalHtml()}
     `;
 
-    this.bindCommonActions();
+    this.bindModalActions();
 
     this.uiRoot.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -587,18 +724,27 @@ export class AppController {
       this.lanError = '';
       this.renderUi();
     });
+    this.uiRoot.querySelector('[data-act="open-help"]')?.addEventListener('click', () => {
+      this.activeModal = 'how-to-play';
+      this.renderUi();
+    });
+    this.uiRoot.querySelector('[data-act="open-settings"]')?.addEventListener('click', () => {
+      this.activeModal = 'settings';
+      this.renderUi();
+    });
   }
 
   private async renderLanHostPanel(): Promise<void> {
     const loc = this.locale;
     const origin = this.lanInfo?.baseOrigin ?? window.location.origin;
-    const padUrl = this.roomCode ? `${origin}/?join=${this.roomCode}&role=pad` : origin;
-    const screenUrl = this.roomCode ? `${origin}/?join=${this.roomCode}&role=screen` : origin;
+    const qrUrl = this.roomCode ? `${origin}/?join=${this.roomCode}&role=${this.lanQrRole}` : origin;
+    const hintText =
+      this.lanQrRole === 'screen' ? t(loc, 'lanScanScreenHint') : t(loc, 'lanScanQr');
 
     let qrSvg = '';
     if (this.roomCode) {
       try {
-        qrSvg = await QRCode.toString(padUrl, {
+        qrSvg = await QRCode.toString(qrUrl, {
           type: 'svg',
           margin: 1,
           color: { dark: '#050308', light: '#FFFDF2' },
@@ -617,25 +763,26 @@ export class AppController {
       : t(loc, 'lanWaitingPeer');
 
     this.uiRoot.innerHTML = `
-      <div class="top-bar top-bar--lobby">
-        <div class="hud-cluster"></div>
-        ${this.renderUtilityButtons()}
-      </div>
-
       <main class="lobby-screen">
         <div class="lobby-shell">
           <div class="halftone-panel lan-panel">
-            <div class="qr-frame">${qrSvg || '<span style="color:#050308;font-weight:700;">...</span>'}</div>
-            <div style="display:flex;flex-direction:column;gap:10px;">
+            <div class="lan-qr-col">
+              <div class="qr-tabs" role="tablist">
+                <button type="button" class="diff-pill ${this.lanQrRole === 'screen' ? 'diff-pill--active-chill' : ''}" data-qr-role="screen" role="tab" aria-selected="${this.lanQrRole === 'screen'}">${t(loc, 'lanQrScreenTab')}</button>
+                <button type="button" class="diff-pill ${this.lanQrRole === 'pad' ? 'diff-pill--active-acid' : ''}" data-qr-role="pad" role="tab" aria-selected="${this.lanQrRole === 'pad'}">${t(loc, 'lanQrPadTab')}</button>
+              </div>
+              <div class="qr-frame">${qrSvg || '<span style="color:#050308;font-weight:700;">...</span>'}</div>
+            </div>
+
+            <div class="lan-info-col">
               <div class="hud-metric-label">${t(loc, 'lanRoomCode')}</div>
               <div class="room-code-display">${this.roomCode || '····'}</div>
-              <div style="font-size:0.88rem;">${t(loc, 'lanScanQr')}</div>
-              <div style="font-size:0.8rem;color:var(--muted-lilac);">${t(loc, 'lanJoinAsScreen')}</div>
-              <div class="lan-url-box">${screenUrl}</div>
+              <div class="lan-hint-text">${hintText}</div>
+              <div class="lan-url-box">${qrUrl}</div>
               <div class="status-line ${this.lanError ? 'status-line--error' : ''}">
                 ${this.lanError || peerStatus}
               </div>
-              <div class="lan-join-row" style="margin-top:4px;">
+              <div class="lan-join-row">
                 <button type="button" class="btn btn--lime" data-act="lan-launch">${t(loc, 'lanStartMatch')}</button>
                 <button type="button" class="btn btn--cyan" data-act="copy-url">${t(loc, 'lanCopyLink')}</button>
                 <button type="button" class="btn" data-act="back-lobby">${t(loc, 'lanBack')}</button>
@@ -644,16 +791,24 @@ export class AppController {
           </div>
         </div>
       </main>
+      ${this.renderModalHtml()}
     `;
 
-    this.bindCommonActions();
+    this.bindModalActions();
+
+    this.uiRoot.querySelectorAll<HTMLButtonElement>('[data-qr-role]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.lanQrRole = btn.dataset.qrRole === 'pad' ? 'pad' : 'screen';
+        void this.renderLanHostPanel();
+      });
+    });
 
     this.uiRoot.querySelector('[data-act="lan-launch"]')?.addEventListener('click', () => {
       this.startMatch('lan-host');
     });
     this.uiRoot.querySelector('[data-act="copy-url"]')?.addEventListener('click', async (e) => {
       try {
-        await navigator.clipboard.writeText(screenUrl);
+        await navigator.clipboard.writeText(qrUrl);
         (e.currentTarget as HTMLButtonElement).textContent = t(this.locale, 'lanCopied');
       } catch {
         // Clipboard unavailable on plain HTTP in some browsers
@@ -667,39 +822,30 @@ export class AppController {
   private renderLanJoinPanel(): void {
     const loc = this.locale;
     this.uiRoot.innerHTML = `
-      <div class="top-bar top-bar--lobby">
-        <div class="hud-cluster"></div>
-        ${this.renderUtilityButtons()}
-      </div>
-
       <main class="lobby-screen">
-        <div class="lobby-shell" style="max-width:520px;">
-          <div class="halftone-panel" style="padding:24px;box-shadow:7px 7px 0 var(--volt-cyan);display:flex;flex-direction:column;gap:14px;">
-            <h2 class="modal-title" style="text-align:left;font-size:1.75rem;">${t(loc, 'playLanJoin')}</h2>
+        <div class="lobby-shell" style="max-width:480px;">
+          <div class="halftone-panel lan-join-card">
+            <h2 class="modal-title" style="text-align:left;font-size:1.6rem;">${t(loc, 'playLanJoin')}</h2>
             <label for="room-code-input" class="hud-metric-label">${t(loc, 'lanEnterCode')}</label>
+            <input
+              id="room-code-input"
+              type="text"
+              maxlength="4"
+              class="code-input"
+              value="${this.roomCode}"
+              placeholder="A7K2"
+              autocomplete="off"
+            />
             <div class="lan-join-row">
-              <input
-                id="room-code-input"
-                type="text"
-                maxlength="4"
-                class="code-input"
-                value="${this.roomCode}"
-                placeholder="A7K2"
-                autocomplete="off"
-              />
-              <button type="button" class="btn btn--lime" data-act="join-screen">${t(loc, 'lanConnect')}</button>
-              <button type="button" class="btn btn--fuchsia" data-act="join-pad">${t(loc, 'padTitle')}</button>
-            </div>
-            ${this.lanError ? `<div class="status-line status-line--error">${this.lanError}</div>` : ''}
-            <div>
+              <button type="button" class="btn btn--lime" data-act="join-screen">${t(loc, 'lanJoinRoleScreen')}</button>
+              <button type="button" class="btn btn--fuchsia" data-act="join-pad">${t(loc, 'lanJoinRolePad')}</button>
               <button type="button" class="btn btn--compact" data-act="back-lobby">${t(loc, 'lanBack')}</button>
             </div>
+            ${this.lanError ? `<div class="status-line status-line--error">${this.lanError}</div>` : ''}
           </div>
         </div>
       </main>
     `;
-
-    this.bindCommonActions();
 
     const inputEl = this.uiRoot.querySelector('#room-code-input') as HTMLInputElement;
     inputEl?.focus();
@@ -732,26 +878,41 @@ export class AppController {
         ? this.remoteSnapshot
         : this.sim.getSnapshot();
 
+    const isPaused = snap.status === 'paused' || this.localMenuOpen;
+    const soundOn = !this.audio.isMuted();
+
     const netPill =
       this.playMode === 'lan-host' || this.playMode === 'lan-client'
         ? `<span class="badge badge--lime" data-hud="net">${this.roomCode}</span>`
         : '';
 
-    const tipText =
-      this.playMode === 'local'
-        ? `${t(loc, 'controlsP1')} · ${t(loc, 'controlsP2')}`
-        : t(loc, 'controlsSingle');
-
     let overlayHtml = '';
-    if (snap.status === 'paused') {
+    if (this.activeModal !== 'none') {
+      overlayHtml = this.renderModalHtml();
+    } else if (isPaused) {
       overlayHtml = `
         <div class="center-modal">
-          <div class="halftone-panel modal-card">
+          <div class="halftone-panel modal-card" role="dialog" aria-modal="true" aria-label="${t(loc, 'pausedTitle')}">
             <h2 class="modal-title">${t(loc, 'pausedTitle')}</h2>
             <div class="modal-actions">
               <button type="button" class="btn btn--lime" data-act="resume">${t(loc, 'hudResume')}</button>
-              <button type="button" class="btn btn--cyan" data-act="restart">${t(loc, 'hudRestart')}</button>
+              ${
+                this.playMode !== 'lan-client'
+                  ? `<button type="button" class="btn btn--cyan" data-act="restart">${t(loc, 'hudRestart')}</button>`
+                  : ''
+              }
               <button type="button" class="btn" data-act="menu">${t(loc, 'hudMenu')}</button>
+            </div>
+            <div class="pause-inline-settings">
+              <button type="button" class="btn btn--compact ${soundOn ? 'btn--lime' : ''}" data-act="toggle-audio">
+                ${t(loc, 'soundLabel')}: ${soundOn ? t(loc, 'hudAudioOn') : t(loc, 'hudAudioOff')}
+              </button>
+              <button type="button" class="btn btn--compact" data-act="toggle-locale">
+                ${loc === 'uk' ? 'Українська' : 'English'}
+              </button>
+              <button type="button" class="btn btn--compact" data-act="open-help">
+                ? ${t(loc, 'howToPlayBtn')}
+              </button>
             </div>
           </div>
         </div>
@@ -776,7 +937,11 @@ export class AppController {
               </div>
             </div>
             <div class="modal-actions">
-              <button type="button" class="btn btn--lime" data-act="restart">${t(loc, 'playAgain')}</button>
+              ${
+                this.playMode !== 'lan-client'
+                  ? `<button type="button" class="btn btn--lime" data-act="restart">${t(loc, 'playAgain')}</button>`
+                  : ''
+              }
               <button type="button" class="btn btn--fuchsia" data-act="menu">${t(loc, 'backToLobby')}</button>
             </div>
           </div>
@@ -784,14 +949,14 @@ export class AppController {
       `;
     }
 
+    const showTouchPads = this.playMode !== 'local' && !isPaused && snap.status !== 'victory';
+
     this.uiRoot.innerHTML = `
-      <div class="top-bar">
+      <div class="top-bar top-bar--playing">
         <div class="hud-cluster">
           <div class="hud-plaque hud-plaque--lime">
-            <div>
-              <div class="hud-metric-label">${t(loc, 'hudBallSpeed')}</div>
-              <div class="hud-metric-val" data-hud="ball-speed">${snap.ball.speedMultiplier.toFixed(1)}x</div>
-            </div>
+            <span class="hud-metric-label">${t(loc, 'hudBallSpeed')}</span>
+            <span class="hud-metric-val" data-hud="ball-speed">${snap.ball.speedMultiplier.toFixed(1)}x</span>
           </div>
 
           <div class="wave-pill wave-pill--ready" data-hud="wave-pill">
@@ -819,12 +984,28 @@ export class AppController {
           </div>
         </div>
 
-        ${this.renderUtilityButtons()}
+        <div class="hud-cluster hud-cluster--right">
+          <button type="button" class="btn btn--compact btn--pause" data-act="pause" aria-label="${t(loc, 'hudPause')}">❚❚</button>
+        </div>
       </div>
 
-      <div class="bottom-hud">
-        <div class="hud-tip">${tipText}</div>
-      </div>
+      ${
+        showTouchPads
+          ? `
+        <div class="touch-controls">
+          <button type="button" class="touch-btn touch-btn--wave" data-touch="wave">
+            <span class="touch-btn-fill" data-touch-wave-fill></span>
+            <span class="touch-btn-main">${t(loc, 'padWave')}</span>
+            <span class="touch-btn-sub" data-touch-wave-sub>${t(loc, 'padWaveReady')}</span>
+          </button>
+          <button type="button" class="touch-btn touch-btn--smash" data-touch="smash">
+            <span class="touch-btn-main">${t(loc, 'padSmash')}</span>
+            <span class="touch-btn-sub" data-touch-smash-sub></span>
+          </button>
+        </div>
+      `
+          : ''
+      }
 
       ${overlayHtml}
     `;
@@ -838,12 +1019,25 @@ export class AppController {
       waveLabel: this.uiRoot.querySelector('[data-hud="wave-label"]') as HTMLElement | undefined,
       waveFill: this.uiRoot.querySelector('[data-hud="wave-fill"]') as HTMLElement | undefined,
       netBadge: this.uiRoot.querySelector('[data-hud="net"]') as HTMLElement | undefined,
+      touchSmashBtn: this.uiRoot.querySelector('[data-touch="smash"]') as HTMLElement | undefined,
+      touchSmashSub: this.uiRoot.querySelector('[data-touch-smash-sub]') as HTMLElement | undefined,
+      touchWaveBtn: this.uiRoot.querySelector('[data-touch="wave"]') as HTMLElement | undefined,
+      touchWaveFill: this.uiRoot.querySelector('[data-touch-wave-fill]') as HTMLElement | undefined,
+      touchWaveSub: this.uiRoot.querySelector('[data-touch-wave-sub]') as HTMLElement | undefined,
     };
 
-    this.bindCommonActions();
+    this.bindTouchButtons();
+    this.bindModalActions();
 
+    this.uiRoot.querySelector('[data-act="pause"]')?.addEventListener('click', () => {
+      this.togglePauseMenu();
+    });
     this.uiRoot.querySelector('[data-act="resume"]')?.addEventListener('click', () => {
-      this.sim.setPaused(false);
+      if (this.playMode === 'lan-client') {
+        this.localMenuOpen = false;
+      } else {
+        this.sim.setPaused(false);
+      }
       this.renderUi();
     });
     this.uiRoot.querySelector('[data-act="restart"]')?.addEventListener('click', () => {
@@ -852,8 +1046,75 @@ export class AppController {
     this.uiRoot.querySelector('[data-act="menu"]')?.addEventListener('click', () => {
       this.returnToLobby();
     });
+    this.uiRoot.querySelector('[data-act="open-help"]')?.addEventListener('click', () => {
+      this.modalReturnToPause = true;
+      this.activeModal = 'how-to-play';
+      this.renderUi();
+    });
 
     this.updateLiveHud(snap);
+  }
+
+  private bindTouchButtons(): void {
+    const bind = (selector: string, kind: 'smash' | 'wave') => {
+      const btn = this.uiRoot.querySelector(selector) as HTMLElement | null;
+      if (!btn) return;
+      const down = (e: PointerEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.audio.unlock();
+        btn.setPointerCapture(e.pointerId);
+        btn.classList.add('touch-btn--active');
+        if (kind === 'smash') this.touchSmash = true;
+        else this.touchWave = true;
+      };
+      const up = (e: PointerEvent) => {
+        e.stopPropagation();
+        btn.classList.remove('touch-btn--active');
+        if (kind === 'smash') this.touchSmash = false;
+        else this.touchWave = false;
+      };
+      btn.addEventListener('pointerdown', down);
+      btn.addEventListener('pointerup', up);
+      btn.addEventListener('pointercancel', up);
+    };
+    bind('[data-touch="smash"]', 'smash');
+    bind('[data-touch="wave"]', 'wave');
+  }
+
+  private bindModalActions(): void {
+    this.uiRoot.querySelector('[data-act="close-modal"]')?.addEventListener('click', () => {
+      this.activeModal = 'none';
+      this.modalReturnToPause = false;
+      this.renderUi();
+    });
+    this.uiRoot.querySelector('[data-modal-backdrop]')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) {
+        this.activeModal = 'none';
+        this.modalReturnToPause = false;
+        this.renderUi();
+      }
+    });
+    this.uiRoot.querySelector('[data-act="set-lang-uk"]')?.addEventListener('click', () => {
+      this.locale = 'uk';
+      document.documentElement.lang = 'uk';
+      this.renderUi();
+    });
+    this.uiRoot.querySelector('[data-act="set-lang-en"]')?.addEventListener('click', () => {
+      this.locale = 'en';
+      document.documentElement.lang = 'en';
+      this.renderUi();
+    });
+    this.uiRoot.querySelector('[data-act="toggle-locale"]')?.addEventListener('click', () => {
+      this.locale = this.locale === 'uk' ? 'en' : 'uk';
+      document.documentElement.lang = this.locale;
+      this.renderUi();
+    });
+    this.uiRoot.querySelector('[data-act="toggle-audio"]')?.addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.toggleMute();
+      this.renderUi();
+    });
   }
 
   private updateLiveHud(snap: GameSnapshot): void {
@@ -883,6 +1144,7 @@ export class AppController {
       trackedPlayer.waveCooldownMax > 0
         ? Math.max(0, Math.min(1, 1 - trackedPlayer.waveCooldown / trackedPlayer.waveCooldownMax))
         : 1;
+    const pct = Math.round(waveRatio * 100);
     const isWaveReady = waveRatio >= 0.99;
 
     if (r.wavePill) {
@@ -892,7 +1154,23 @@ export class AppController {
       r.waveLabel.textContent = isWaveReady ? t(loc, 'hudWaveReady') : t(loc, 'hudWaveCharging');
     }
     if (r.waveFill) {
-      r.waveFill.style.width = `${Math.round(waveRatio * 100)}%`;
+      r.waveFill.style.width = `${pct}%`;
+    }
+
+    if (r.touchSmashBtn) {
+      r.touchSmashBtn.classList.toggle('touch-btn--in-zone', trackedPlayer.ballInStrikeZone);
+    }
+    if (r.touchSmashSub) {
+      r.touchSmashSub.textContent = trackedPlayer.ballInStrikeZone ? t(loc, 'padInZone') : '';
+    }
+    if (r.touchWaveBtn) {
+      r.touchWaveBtn.classList.toggle('touch-btn--wave-ready', isWaveReady);
+    }
+    if (r.touchWaveFill) {
+      r.touchWaveFill.style.width = `${pct}%`;
+    }
+    if (r.touchWaveSub) {
+      r.touchWaveSub.textContent = isWaveReady ? t(loc, 'padWaveReady') : `${pct}%`;
     }
 
     if (r.netBadge) {
@@ -901,32 +1179,13 @@ export class AppController {
     }
   }
 
-  private bindCommonActions(): void {
-    this.uiRoot.querySelector('[data-act="toggle-locale"]')?.addEventListener('click', () => {
-      this.locale = this.locale === 'uk' ? 'en' : 'uk';
-      document.documentElement.lang = this.locale;
-      this.renderUi();
-    });
-    this.uiRoot.querySelector('[data-act="toggle-audio"]')?.addEventListener('click', () => {
-      this.audio.unlock();
-      this.audio.toggleMute();
-      this.renderUi();
-    });
-    this.uiRoot.querySelector('[data-act="pause"]')?.addEventListener('click', () => {
-      if (this.playMode !== 'lan-client') {
-        const snap = this.sim.getSnapshot();
-        this.sim.setPaused(snap.status !== 'paused');
-        this.renderUi();
-      }
-    });
-  }
-
   dispose(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     this.closeLan();
     this.padView?.dispose();
+    this.pointer?.dispose();
     this.input.dispose();
     this.audio.dispose();
     this.renderer?.dispose();
