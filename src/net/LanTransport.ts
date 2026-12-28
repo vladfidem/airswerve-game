@@ -306,7 +306,7 @@ export class LanTransport {
     const pc = this.createPeerConnection();
     if (!pc) return;
     try {
-      const dc = pc.createDataChannel('chroma-court-lan', {
+      const dc = pc.createDataChannel('pucklash-lan', {
         ordered: false,
         maxRetransmits: 0,
       });

@@ -10,7 +10,7 @@ import {
 } from '../game/types';
 import { GameSimulation } from '../game/engine/GameSimulation';
 import { BotController } from '../game/engine/BotController';
-import { ChromaRenderer } from '../render/ChromaRenderer';
+import { PucklashRenderer } from '../render/PucklashRenderer';
 import { JuiceState } from '../render/JuiceState';
 import { ComicCalloutLayer } from '../render/ComicCalloutLayer';
 import { SynthwaveAudio } from '../audio/SynthwaveAudio';
@@ -93,7 +93,7 @@ export class AppController {
   private readonly uiRoot: HTMLElement;
 
   private sim!: GameSimulation;
-  private renderer: ChromaRenderer | null = null;
+  private renderer: PucklashRenderer | null = null;
   private callouts!: ComicCalloutLayer;
   private readonly juice = new JuiceState();
   private readonly audio = new SynthwaveAudio();
@@ -246,7 +246,7 @@ export class AppController {
       aiDifficulty: this.aiDifficulty,
     });
     try {
-      this.renderer = await ChromaRenderer.create(this.stageEl);
+      this.renderer = await PucklashRenderer.create(this.stageEl);
       this.renderer.setLocalSide(0);
       this.renderer.resize();
       this.applyActiveTheme();
@@ -315,6 +315,42 @@ export class AppController {
     }
     const localSide = this.playMode === 'lan-client' ? 1 : 0;
     return resolveCourtOrientation(window.innerWidth, window.innerHeight, localSide);
+  }
+
+  private getSideLabels(): [string, string] {
+    const loc = this.locale;
+    if (this.playMode === 'bot') {
+      return [t(loc, 'hudYou'), t(loc, 'hudBot')];
+    }
+    if (this.playMode === 'lan-host') {
+      return [
+        this.profile.getDisplayName(),
+        this.remoteOpponent?.nickname ?? t(loc, 'hudFuchsia'),
+      ];
+    }
+    if (this.playMode === 'lan-client') {
+      return [
+        this.remoteOpponent?.nickname ?? t(loc, 'hudCyan'),
+        this.profile.getDisplayName(),
+      ];
+    }
+    return [t(loc, 'hudCyan'), t(loc, 'hudFuchsia')];
+  }
+
+  private getVictoryTitle(winner: GameSnapshot['winner']): string {
+    const loc = this.locale;
+    if (winner === null) {
+      return t(loc, 'victoryDraw');
+    }
+    if (this.playMode === 'bot') {
+      return winner === 0 ? t(loc, 'victoryYou') : t(loc, 'victoryBot');
+    }
+    if (this.playMode === 'lan-host' || this.playMode === 'lan-client') {
+      const [leftName, rightName] = this.getSideLabels();
+      const winnerName = winner === 0 ? leftName : rightName;
+      return t(loc, 'victoryNamed').replace('{name}', winnerName);
+    }
+    return winner === 0 ? t(loc, 'victoryP1') : t(loc, 'victoryP2');
   }
 
   private togglePauseMenu(): void {
@@ -1533,7 +1569,6 @@ export class AppController {
         <div class="lobby-shell">
           <header class="hero-header">
             <h1 class="hero-title">${t(loc, 'appTitle')}</h1>
-            <p class="hero-sub">${t(loc, 'appSubtitle')}</p>
             <div class="player-badge-row">${playerBadgeHtml}</div>
           </header>
 
@@ -1905,12 +1940,7 @@ export class AppController {
       `;
     } else if (snap.status === 'victory') {
       const p1Won = snap.winner === 0;
-      const title =
-        snap.winner === null
-          ? t(loc, 'victoryDraw')
-          : p1Won
-            ? t(loc, 'victoryP1')
-            : t(loc, 'victoryP2');
+      const title = this.getVictoryTitle(snap.winner);
       const titleColor = p1Won ? 'var(--volt-cyan)' : 'var(--acid-fuchsia)';
       const isOnline =
         (this.playMode === 'lan-host' || this.playMode === 'lan-client') && this.lanPeerConnected;
@@ -1977,6 +2007,7 @@ export class AppController {
       `;
     }
 
+    const [leftLabel, rightLabel] = this.getSideLabels();
     const showTouchPads = this.playMode !== 'local' && !isPaused && snap.status !== 'victory';
 
     this.uiRoot.innerHTML = `
@@ -1997,9 +2028,9 @@ export class AppController {
           ${netPill}
         </div>
 
-        <div class="scoreboard-plaque" aria-label="Scoreboard">
+        <div class="scoreboard-plaque" aria-label="${t(loc, 'ariaScoreboard')}">
           <div class="scoreboard-side">
-            <span class="scoreboard-team scoreboard-team--cyan">${t(loc, 'hudCyan')}</span>
+            <span class="scoreboard-team scoreboard-team--cyan">${escapeHtml(leftLabel)}</span>
             <span class="scoreboard-num scoreboard-team--cyan" data-hud="s0">${snap.score[0]}</span>
           </div>
           <div class="scoreboard-sep">
@@ -2008,7 +2039,7 @@ export class AppController {
           </div>
           <div class="scoreboard-side">
             <span class="scoreboard-num scoreboard-team--fuchsia" data-hud="s1">${snap.score[1]}</span>
-            <span class="scoreboard-team scoreboard-team--fuchsia">${t(loc, 'hudFuchsia')}</span>
+            <span class="scoreboard-team scoreboard-team--fuchsia">${escapeHtml(rightLabel)}</span>
           </div>
         </div>
 

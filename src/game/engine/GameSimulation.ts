@@ -41,7 +41,7 @@ const DASH_ACTIVE_DURATION = 0.18;
 const PERFECT_STRIKE_DIST = 1.95;
 
 /**
- * Deterministic 120 Hz Gravity Tennis simulation engine.
+ * Deterministic 120 Hz Pucklash simulation engine.
  * Combines Rapier2D court physics with the unified GravityField so every wave
  * and crater deforming the court floor physically steers the ball in real time.
  */
@@ -264,7 +264,7 @@ export class GameSimulation {
     this.tick++;
     this.time += dt;
 
-    // In attract mode, run live AI-vs-AI Gravity Tennis rally behind the hero lobby
+    // In attract mode, run live bot-vs-bot rally behind the hero lobby
     const effectiveInputs: [PlayerInput, PlayerInput] =
       this.status === 'attract'
         ? [

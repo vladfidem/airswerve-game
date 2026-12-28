@@ -383,7 +383,7 @@ const server = Bun.serve<WsData>({
       }
     }
 
-    return new Response('CHROMA COURT Signaling Server Online', {
+    return new Response('PUCKLASH Signaling Server Online', {
       status: 200,
       headers: { 'Content-Type': 'text/plain' },
     });
@@ -538,5 +538,5 @@ const server = Bun.serve<WsData>({
 
 const lanIp = detectLanIpv4();
 console.log(
-  `[CHROMA COURT] Signaling server listening on http://0.0.0.0:${server.port} (LAN: http://${lanIp}:${CLIENT_PORT})`,
+  `[PUCKLASH] Signaling server listening on http://0.0.0.0:${server.port} (LAN: http://${lanIp}:${CLIENT_PORT})`,
 );

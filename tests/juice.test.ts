@@ -44,7 +44,7 @@ describe('JuiceState (hit-stop, aberration, directional shake, callouts, bursts)
     expect(juice.shakeOffsetY).toBe(0);
   });
 
-  it('ingests Gravity Tennis comic callouts, preserves keys, caps queue at 3, and expires cleanly', () => {
+  it('ingests comic callouts, preserves keys, caps queue at 3, and expires cleanly', () => {
     const juice = new JuiceState();
     juice.ingest([
       { type: 'callout', key: 'serve', x: 0, y: 0, color: 'cyan' },
@@ -55,7 +55,7 @@ describe('JuiceState (hit-stop, aberration, directional shake, callouts, bursts)
 
     expect(juice.callouts.length).toBe(3);
     expect(juice.callouts.map((c) => c.key)).toEqual(['perfect', 'clash', 'goal']);
-    expect(juice.callouts.map((c) => c.text)).toEqual(['PERFECT!', 'CLASH!', 'GOAL!']);
+    expect(juice.callouts.map((c) => c.text)).toEqual(['CLEAN!', 'BOOM!', 'GOAL!']);
 
     // Advance past 0.56s lifetime
     juice.advance(0.65);

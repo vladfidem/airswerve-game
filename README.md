@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="public/icons/icon.svg" alt="CHROMA COURT icon" width="88" height="88" />
+<img src="public/icons/icon.svg" alt="Pucklash icon" width="88" height="88" />
 
-# CHROMA COURT
+# PUCKLASH
 
-1v1 gravity tennis in the browser.
+1v1 in the browser. Hit the ball, bend the floor.
 
 <p>
   <img src="docs/badges/typescript.svg" alt="TypeScript" />
@@ -19,16 +19,16 @@
 
 ## About
 
-CHROMA COURT is a 1v1 browser tennis game played to 5 points. Move across your half of the court, smash the ball when it enters your ring, or fire a gravity wave to bend the court floor and curve the ball mid-flight.
+Pucklash is a 1v1 browser game played to 5 points. Move across your half of the court, hit the ball when it enters your ring, or fire a wave to dent the floor and curve the ball mid-flight.
 
-Play solo against AI (`Chill`, `Pro`, `Master`), locally on one keyboard, or over LAN with a room code or QR code. Desktop uses a horizontal view and mobile uses a vertical view, and both can play against each other in the same match.
+Play solo against a bot (`Easy`, `Medium`, `Hard`), locally on one keyboard, or online with quick match, a room code, or a QR code. Desktop uses a horizontal view and mobile uses a vertical view, and both can play in the same match.
 
 ## Screenshots
 
 <table>
   <tr>
     <td align="center" width="66%">
-      <img src="docs/media/desktop-match.png" alt="Desktop match with gravity wave resonance" />
+      <img src="docs/media/desktop-match.png" alt="Desktop match with overlapping waves bending the court" />
     </td>
     <td align="center" width="34%">
       <img src="docs/media/mobile-vertical.png" alt="Mobile vertical portrait court" />
@@ -38,9 +38,9 @@ Play solo against AI (`Chill`, `Pro`, `Master`), locally on one keyboard, or ove
 
 ## Controls
 
-| Platform | Move | Smash / Dash | Gravity Wave |
+| Platform | Move | Hit / Dash | Wave |
 | :--- | :--- | :--- | :--- |
-| **Mouse (Solo & LAN)** | Cursor | `Left Click` | `Right Click` |
+| **Mouse (Solo & Online)** | Cursor | `Left Click` | `Right Click` |
 | **Phone** | Drag on court | `SMASH` button | `WAVE` button |
 | **Keyboard P1** | `W` `A` `S` `D` | `Space` | `Left Shift` / `E` |
 | **Keyboard P2** | `Arrow Keys` | `Enter` | `/` / `Right Shift` |
@@ -50,11 +50,11 @@ Play solo against AI (`Chill`, `Pro`, `Master`), locally on one keyboard, or ove
 
 | Theme | How to Unlock |
 | :--- | :--- |
-| **Acid Spider-Verse** | Default |
-| **Cyber Gold** | Play 1 match |
-| **Ultraviolet** | Hit `2.0x` ball speed |
-| **Toxic Matrix** | Reach an `8+` hit streak |
-| **Mono Comic Ink** | Win 5 matches or beat **Master** AI |
+| **Night Comic** | Default |
+| **Brass & Cherry** | Play 1 match |
+| **Plum & Mint** | Hit `2.0x` ball speed |
+| **Old Monitor** | Reach an `8-hit` rally |
+| **Newsprint** | Win 5 games or beat **Hard** bot |
 
 ## Quick Start
 

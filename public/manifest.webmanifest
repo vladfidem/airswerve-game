@@ -1,7 +1,7 @@
 {
-  "name": "CHROMA COURT — Gravity Tennis",
-  "short_name": "CHROMA COURT",
-  "description": "Spider-Verse × Acid Pop 1v1 Gravity Tennis where gravity waves bend the court and ball trajectory in real time.",
+  "name": "PUCKLASH",
+  "short_name": "PUCKLASH",
+  "description": "Fast 1v1 browser game where shockwaves dent the floor and curve the ball mid-flight.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#07050C",

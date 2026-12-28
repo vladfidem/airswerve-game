@@ -52,7 +52,7 @@ const DIFFICULTY_PROFILES: Record<AiDifficulty, DifficultyProfile> = {
 };
 
 /**
- * Autonomous AI Gravity Tennis rival supporting 3 difficulty levels ('chill' | 'pro' | 'acid').
+ * Autonomous bot supporting 3 difficulty levels ('chill' | 'pro' | 'acid').
  * Operates strictly through the standard PlayerInput interface.
  */
 export class BotController {

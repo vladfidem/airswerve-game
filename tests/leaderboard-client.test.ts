@@ -49,7 +49,7 @@ describe('LeaderboardClient', () => {
           self: {
             rank: 42,
             id: 'me id',
-            nickname: 'Chroma-ME',
+            nickname: 'Puck-ME',
             elo: 980,
             wins: 1,
             losses: 2,
@@ -163,11 +163,11 @@ describe('PlayerProfile Elo & display name migration', () => {
       bestStreak: 2,
       selectedThemeId: 'spider-acid',
     });
-    const storage = createMemoryStorage({ 'chroma-court:profile:v1': legacy });
+    const storage = createMemoryStorage({ 'pucklash:profile:v1': legacy });
     const profile = new PlayerProfile(storage);
 
     expect(profile.getSnapshot().elo).toBe(1000);
-    expect(profile.getDisplayName()).toBe('Chroma-ABCD');
+    expect(profile.getDisplayName()).toBe('Puck-ABCD');
 
     profile.setNickname('  Flash  ');
     expect(profile.getDisplayName()).toBe('Flash');
@@ -187,7 +187,7 @@ describe('PlayerProfile Elo & display name migration', () => {
     expect(reloaded.getSnapshot().elo).toBe(100);
 
     const lowLegacy = createMemoryStorage({
-      'chroma-court:profile:v1': JSON.stringify({ id: 'z9', elo: 42 }),
+      'pucklash:profile:v1': JSON.stringify({ id: 'z9', elo: 42 }),
     });
     expect(new PlayerProfile(lowLegacy).getSnapshot().elo).toBe(100);
   });

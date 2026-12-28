@@ -14,7 +14,7 @@ export interface PhonePadOptions {
 
 /**
  * Full-screen Tactile Mobile Gamepad + Gyroscope controller for Player 2 (Fuchsia).
- * Joins a LAN Gravity Tennis room via QR code in 1 second and streams inputs over WebRTC P2P / WS relay.
+ * Joins a LAN Pucklash room via QR code in 1 second and streams inputs over WebRTC P2P / WS relay.
  */
 export class PhoneGamepadView {
   private readonly root: HTMLElement;
@@ -112,7 +112,7 @@ export class PhoneGamepadView {
                 this.gyro.isEnabled() ? t(loc, 'padGyroOn') : t(loc, 'padGyroOff')
               }</button>
               <button type="button" class="btn btn--compact" data-pad-lang>${loc.toUpperCase()}</button>
-              <button type="button" class="btn btn--compact" data-pad-exit aria-label="Exit">✕</button>
+              <button type="button" class="btn btn--compact" data-pad-exit aria-label="${t(loc, 'ariaExit')}">✕</button>
             </div>
           </div>
           <div class="pad-header-meta">
@@ -123,7 +123,7 @@ export class PhoneGamepadView {
           </div>
         </div>
 
-        <div class="pad-tension-bar" aria-label="Wave charge">
+        <div class="pad-tension-bar" aria-label="${t(loc, 'ariaWaveCharge')}">
           <div class="pad-tension-fill" data-pad-wave-bar></div>
         </div>
 

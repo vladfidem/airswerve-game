@@ -28,7 +28,7 @@ export interface MatchOutcome {
   longestRally: number;
 }
 
-const STORAGE_KEY = 'chroma-court:profile:v1';
+const STORAGE_KEY = 'pucklash:profile:v1';
 const DEFAULT_ELO = 1000;
 const MIN_ELO = 100;
 
@@ -136,7 +136,7 @@ export class PlayerProfile {
   getDisplayName(): string {
     const trimmed = this.data.nickname.trim();
     if (trimmed.length > 0) return trimmed;
-    return `Chroma-${this.data.id.slice(0, 4).toUpperCase()}`;
+    return `Puck-${this.data.id.slice(0, 4).toUpperCase()}`;
   }
 
   setNickname(rawName: string): void {

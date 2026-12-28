@@ -67,7 +67,7 @@ function makeSnapshot(overrides?: Partial<GameSnapshot>): GameSnapshot {
   };
 }
 
-describe('procedural synthwave harmonic scale & Gravity Tennis audio', () => {
+describe('procedural synthwave harmonic scale & audio', () => {
   it('converts standard MIDI A4 (69) to 440 Hz accurately', () => {
     expect(midiToFreq(69)).toBeCloseTo(440, 4);
     expect(midiToFreq(57)).toBeCloseTo(220, 4);
@@ -118,7 +118,7 @@ describe('procedural synthwave harmonic scale & Gravity Tennis audio', () => {
     expect(overdriveRally).toBeLessThanOrEqual(1);
   });
 
-  it('tracks snapshot rally intensity, mute toggles, and handles Gravity Tennis SFX safely headless', () => {
+  it('tracks snapshot rally intensity, mute toggles, and handles SFX safely headless', () => {
     const audio = new SynthwaveAudio();
     expect(audio.isMuted()).toBe(false);
     expect(audio.toggleMute()).toBe(true);
@@ -142,7 +142,7 @@ describe('procedural synthwave harmonic scale & Gravity Tennis audio', () => {
     audio.updateContinuous(intense);
     expect(audio.getIntensity()).toBeGreaterThan(calmIntensity + 0.4);
 
-    // Safe headless event ingestion across all Gravity Tennis SFX types
+    // Safe headless event ingestion across all SFX types
     expect(() =>
       audio.ingestEvents([
         { type: 'sfx', sound: 'serve', intensity: 0.8 },

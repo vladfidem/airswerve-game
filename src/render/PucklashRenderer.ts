@@ -65,7 +65,7 @@ interface WellVortexVisual {
   coreMat: THREE.MeshBasicMaterial;
 }
 
-export class ChromaRenderer implements ScreenProjector {
+export class PucklashRenderer implements ScreenProjector {
   private readonly container: HTMLElement;
   private readonly renderer: THREE.WebGPURenderer;
   private readonly scene: THREE.Scene;
@@ -211,7 +211,7 @@ export class ChromaRenderer implements ScreenProjector {
     this.setupPostProcessing();
   }
 
-  static async create(container: HTMLElement): Promise<ChromaRenderer> {
+  static async create(container: HTMLElement): Promise<PucklashRenderer> {
     const createWithOptions = async (forceWebGL: boolean): Promise<THREE.WebGPURenderer> => {
       const r = new THREE.WebGPURenderer({
         antialias: true,
@@ -231,7 +231,7 @@ export class ChromaRenderer implements ScreenProjector {
       renderer = await createWithOptions(true);
     }
 
-    const instance = new ChromaRenderer(container, renderer);
+    const instance = new PucklashRenderer(container, renderer);
     const backend = (renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend;
     instance.backendLabel = backend?.isWebGPUBackend ? 'webgpu' : 'webgl2';
 

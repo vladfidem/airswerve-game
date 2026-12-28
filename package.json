@@ -1,9 +1,9 @@
 {
-  "name": "chroma-tether",
-  "version": "3.0.0",
+  "name": "pucklash",
+  "version": "3.1.0",
   "private": true,
   "type": "module",
-  "description": "CHROMA COURT — Spider-Verse x Acid Pop Gravity Tennis (WebGPU + Rapier2D + LAN WebRTC)",
+  "description": "Pucklash — 1v1 browser game (WebGPU + Rapier2D + WebRTC)",
   "scripts": {
     "dev": "bun run scripts/dev.ts",
     "dev:client": "vite --host 0.0.0.0 --port 5173",

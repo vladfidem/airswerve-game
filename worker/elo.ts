@@ -109,7 +109,7 @@ export function sanitizeNickname(raw: unknown, fallbackId: string): string {
     const cleaned = raw.replace(/\s+/g, ' ').trim().slice(0, 24);
     if (cleaned.length > 0) return cleaned;
   }
-  return `Chroma-${fallbackId.slice(0, 4).toUpperCase() || 'PLAY'}`;
+  return `Puck-${fallbackId.slice(0, 4).toUpperCase() || 'PLAY'}`;
 }
 
 export function sanitizePlayerId(raw: unknown): string | null {

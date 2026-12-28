@@ -72,7 +72,7 @@ describe('worker/elo', () => {
     if (valid.ok) {
       expect(valid.data.roomCode).toBe('AB34');
       expect(valid.data.winner.nickname).toBe('Neo Volt');
-      expect(valid.data.loser.nickname).toBe('Chroma-P2');
+      expect(valid.data.loser.nickname).toBe('Puck-P2');
     }
 
     // Wrong winner score

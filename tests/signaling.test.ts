@@ -6,7 +6,7 @@ import {
   type WirePacket,
 } from '../src/net/SignalingProtocol';
 
-describe('LAN SignalingProtocol & RoomRegistry (Gravity Tennis)', () => {
+describe('LAN SignalingProtocol & RoomRegistry', () => {
   it('generates readable 4-character codes without ambiguous glyphs', () => {
     for (let i = 0; i < 30; i++) {
       const code = generateRoomCode();
@@ -16,7 +16,7 @@ describe('LAN SignalingProtocol & RoomRegistry (Gravity Tennis)', () => {
     expect(normalizeRoomCode('123')).toBeNull();
   });
 
-  it('pairs a host and guest peer, forwards WebRTC signaling & Gravity Tennis pad-hud packets, and cleans up on disconnect', () => {
+  it('pairs a host and guest peer, forwards WebRTC signaling & pad-hud packets, and cleans up on disconnect', () => {
     const registry = new LanRoomRegistry();
     const sentHost: unknown[] = [];
     const sentGuest: unknown[] = [];
@@ -37,7 +37,7 @@ describe('LAN SignalingProtocol & RoomRegistry (Gravity Tennis)', () => {
     registry.forwardToPartner(hostPeer.id, { type: 'rtc-offer', sdp: 'v=0...' });
     expect(sentGuest.some((m: any) => m.type === 'rtc-offer' && m.sdp === 'v=0...')).toBe(true);
 
-    // Forward pad-hud telemetry packet with Gravity Tennis fields
+    // Forward pad-hud telemetry packet
     const hudPacket: WirePacket = {
       t: 'pad-hud',
       status: 'playing',
@@ -266,7 +266,7 @@ describe('LanTransport online routing, STUN & fallback', () => {
 
     FakeWebSocket.instances = [];
     (globalThis as any).window = {
-      location: { protocol: 'https:', host: 'chroma.example', origin: 'https://chroma.example', hostname: 'chroma.example', port: '' },
+      location: { protocol: 'https:', host: 'pucklash.example', origin: 'https://pucklash.example', hostname: 'pucklash.example', port: '' },
       setInterval,
       clearInterval,
     };
@@ -303,7 +303,7 @@ describe('LanTransport online routing, STUN & fallback', () => {
       const hostPromise = transport.hostRoom(undefined, { id: 'p1', nickname: 'Neo', elo: 1050 });
       await new Promise((r) => setTimeout(r, 0));
       expect(FakeWebSocket.instances.length).toBe(1);
-      expect(FakeWebSocket.instances[0].url).toBe('wss://chroma.example/ws/room/AB2K');
+      expect(FakeWebSocket.instances[0].url).toBe('wss://pucklash.example/ws/room/AB2K');
       FakeWebSocket.instances[0].triggerOpen();
       await hostPromise;
 
@@ -339,7 +339,7 @@ describe('LanTransport online routing, STUN & fallback', () => {
 
       const transport = new LanTransport({});
       const hostPromise = transport.hostRoom('QWER', { id: 'p1', nickname: 'Host', elo: 1200 });
-      expect(FakeWebSocket.instances[0].url).toBe('wss://chroma.example/ws/room/QWER');
+      expect(FakeWebSocket.instances[0].url).toBe('wss://pucklash.example/ws/room/QWER');
       FakeWebSocket.instances[0].triggerOpen();
       await hostPromise;
 
@@ -364,7 +364,7 @@ describe('LanTransport online routing, STUN & fallback', () => {
       const hostTransport = new LanTransport({ onError: (r) => errors.push(r) });
       const hostPromise = hostTransport.hostRoom();
       await new Promise((r) => setTimeout(r, 0));
-      expect(FakeWebSocket.instances[0].url).toBe('wss://chroma.example/ws');
+      expect(FakeWebSocket.instances[0].url).toBe('wss://pucklash.example/ws');
       FakeWebSocket.instances[0].triggerOpen();
       await hostPromise;
       expect(errors).toEqual([]);
@@ -383,10 +383,10 @@ describe('LanTransport online routing, STUN & fallback', () => {
         nickname: 'Guest',
         elo: 990,
       });
-      expect(FakeWebSocket.instances[1].url).toBe('wss://chroma.example/ws/room/CD34');
+      expect(FakeWebSocket.instances[1].url).toBe('wss://pucklash.example/ws/room/CD34');
       FakeWebSocket.instances[1].triggerError();
       await new Promise((r) => setTimeout(r, 0));
-      expect(FakeWebSocket.instances[2].url).toBe('wss://chroma.example/ws');
+      expect(FakeWebSocket.instances[2].url).toBe('wss://pucklash.example/ws');
       FakeWebSocket.instances[2].triggerOpen();
       await joinPromise;
 

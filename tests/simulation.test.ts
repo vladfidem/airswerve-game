@@ -3,7 +3,7 @@ import { ARENA_CONFIG, ZERO_INPUT, type AiDifficulty } from '../src/game/types';
 import { GameSimulation } from '../src/game/engine/GameSimulation';
 import { BotController } from '../src/game/engine/BotController';
 
-describe('GameSimulation — CHROMA COURT (Gravity Tennis)', () => {
+describe('GameSimulation — PUCKLASH', () => {
   it('transitions from 0.85s serve telegraph into live playing state with a launched ball', async () => {
     const sim = await GameSimulation.create({ status: 'serve' });
     try {
@@ -165,7 +165,7 @@ describe('GameSimulation — CHROMA COURT (Gravity Tennis)', () => {
     }
   });
 
-  it('runs a live AI-vs-AI Gravity Tennis rally in attract mode while keeping status attract', async () => {
+  it('runs a live bot-vs-bot rally in attract mode while keeping status attract', async () => {
     const sim = await GameSimulation.create({ status: 'attract' });
     try {
       for (let i = 0; i < 240; i++) {

@@ -38,7 +38,7 @@ export async function ensureRapier(): Promise<typeof RAPIER> {
 }
 
 /**
- * Deterministic Rapier2D physics world for Gravity Tennis:
+ * Deterministic Rapier2D physics world for Pucklash:
  * - High-restitution top & bottom court walls for crisp bank shots
  * - Open left & right goal baselines for the ball
  * - Strict center-net & baseline court-half clamping for both players

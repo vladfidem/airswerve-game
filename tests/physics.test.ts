@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ARENA_CONFIG, ZERO_INPUT } from '../src/game/types';
 import { RapierWorld } from '../src/game/physics/RapierWorld';
 
-describe('RapierWorld — Gravity Tennis court physics', () => {
+describe('RapierWorld — court physics', () => {
   it('clamps Player 1 (left) and Player 2 (right) strictly to their own side of the center net', async () => {
     const world = await RapierWorld.create(ARENA_CONFIG);
     try {

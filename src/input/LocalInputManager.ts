@@ -2,7 +2,7 @@ import type { PlayerInput } from '../game/types';
 import { screenDirToWorld, type CourtOrientation } from './orientationMath';
 
 /**
- * Captures keyboard (WASD + Arrows) and HTML5 Gamepad API inputs for Solo or Local 2P Gravity Tennis.
+ * Captures keyboard (WASD + Arrows) and HTML5 Gamepad API inputs for Solo or Local 2P matches.
  * Maps actions cleanly to { moveX, moveY, smash, wave }.
  */
 export class LocalInputManager {
