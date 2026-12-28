@@ -3,7 +3,7 @@ import { ARENA_CONFIG, ZERO_INPUT, type AiDifficulty } from '../src/game/types';
 import { GameSimulation } from '../src/game/engine/GameSimulation';
 import { BotController } from '../src/game/engine/BotController';
 
-describe('GameSimulation — PUCKLASH', () => {
+describe('GameSimulation — AIRSWERVE', () => {
   it('transitions from 0.85s serve telegraph into live playing state with a launched ball', async () => {
     const sim = await GameSimulation.create({ status: 'serve' });
     try {

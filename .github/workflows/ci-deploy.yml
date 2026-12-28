@@ -59,11 +59,11 @@ jobs:
             echo "CLOUDFLARE_API_TOKEN not set; skipping deploy and D1 migrations."
             exit 0
           fi
-          # Deploy first so cf auto-provisions pucklash-db if it does not exist yet
+          # Deploy first so cf auto-provisions airswerve-db if it does not exist yet
           npx cf deploy --prebuilt
-          DB_ID="$(npx cf d1 list --name pucklash-db | jq -r '.[] | select(.name == "pucklash-db") | (.uuid // .id)' | head -n 1)"
+          DB_ID="$(npx cf d1 list --name airswerve-db | jq -r '.[] | select(.name == "airswerve-db") | (.uuid // .id)' | head -n 1)"
           if [ -z "$DB_ID" ]; then
-            echo "Error: could not resolve D1 database ID for pucklash-db" >&2
+            echo "Error: could not resolve D1 database ID for airswerve-db" >&2
             exit 1
           fi
           npx cf d1 migrations apply "$DB_ID"

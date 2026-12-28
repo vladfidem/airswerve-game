@@ -8,7 +8,7 @@ import {
   type MessageKey,
 } from '../src/i18n/messages';
 
-describe('i18n message resources — PUCKLASH', () => {
+describe('i18n message resources — AIRSWERVE', () => {
   it('provides non-empty copy for every key across uk and en locales', () => {
     const locales = getAvailableLocales();
     expect(locales).toEqual(['uk', 'en']);
@@ -83,7 +83,7 @@ describe('i18n message resources — PUCKLASH', () => {
       for (const key of requiredKeys) {
         expect(t(locale, key).trim().length).toBeGreaterThan(0);
       }
-      expect(t(locale, 'appTitle')).toBe('PUCKLASH');
+      expect(t(locale, 'appTitle')).toBe('AIRSWERVE');
     }
   });
 

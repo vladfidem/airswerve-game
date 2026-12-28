@@ -3,7 +3,7 @@ import * as entrypoint from './worker/index.ts' with { type: 'cf-worker' };
 
 export default defineConfig({
   worker: {
-    name: 'pucklash',
+    name: 'airswerve',
     compatibilityDate: '2026-12-27',
     compatibilityFlags: ['nodejs_compat'],
     entrypoint,
@@ -24,14 +24,14 @@ export default defineConfig({
     },
     env: {
       DB: bindings.d1({
-        name: 'pucklash-db',
+        name: 'airswerve-db',
       }),
       ROOM_DO: bindings.durableObject({
-        worker: 'pucklash',
+        worker: 'airswerve',
         exportName: 'RoomDO',
       }),
       MATCHMAKER_DO: bindings.durableObject({
-        worker: 'pucklash',
+        worker: 'airswerve',
         exportName: 'MatchmakerDO',
       }),
     },

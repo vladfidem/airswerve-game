@@ -36,7 +36,7 @@ export function calloutText(locale: Locale, key: ComicCalloutKey): string {
 }
 
 const en = {
-  appTitle: 'PUCKLASH',
+  appTitle: 'AIRSWERVE',
   ruleMoveSmash: 'Move & hit',
   ruleMoveSmashDesc: 'Hit when the ring lights up. Tap earlier to dash.',
   ruleWave: 'Send a wave',
@@ -201,7 +201,7 @@ const en = {
 export type MessageKey = keyof typeof en;
 
 const uk: Record<MessageKey, string> = {
-  appTitle: 'PUCKLASH',
+  appTitle: 'AIRSWERVE',
   ruleMoveSmash: 'Рухайся і бий',
   ruleMoveSmashDesc: 'Бий, коли кільце засвітиться. Натисни раніше — буде ривок.',
   ruleWave: 'Пускай хвилю',

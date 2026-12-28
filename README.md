@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="public/icons/icon.svg" alt="Pucklash icon" width="88" height="88" />
+<img src="public/icons/icon.svg" alt="Airswerve icon" width="88" height="88" />
 
-# PUCKLASH
+# AIRSWERVE
 
 1v1 in the browser. Hit the ball, bend the floor.
 
@@ -19,7 +19,7 @@
 
 ## About
 
-Pucklash is a 1v1 browser game played to 5 points. Move across your half of the court, hit the ball when it enters your ring, or fire a wave to dent the floor and curve the ball mid-flight.
+Airswerve is a 1v1 browser game played to 5 points. Move across your half of the court, hit the ball when it enters your ring, or fire a wave to dent the floor and curve the ball mid-flight.
 
 Play solo against a bot (`Easy`, `Medium`, `Hard`), locally on one keyboard, or online with quick match, a room code, or a QR code. Desktop uses a horizontal view and mobile uses a vertical view, and both can play in the same match.
 

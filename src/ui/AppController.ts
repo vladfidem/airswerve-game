@@ -10,7 +10,7 @@ import {
 } from '../game/types';
 import { GameSimulation } from '../game/engine/GameSimulation';
 import { BotController } from '../game/engine/BotController';
-import { PucklashRenderer } from '../render/PucklashRenderer';
+import { AirswerveRenderer } from '../render/AirswerveRenderer';
 import { JuiceState } from '../render/JuiceState';
 import { ComicCalloutLayer } from '../render/ComicCalloutLayer';
 import { SynthwaveAudio } from '../audio/SynthwaveAudio';
@@ -93,7 +93,7 @@ export class AppController {
   private readonly uiRoot: HTMLElement;
 
   private sim!: GameSimulation;
-  private renderer: PucklashRenderer | null = null;
+  private renderer: AirswerveRenderer | null = null;
   private callouts!: ComicCalloutLayer;
   private readonly juice = new JuiceState();
   private readonly audio = new SynthwaveAudio();
@@ -246,7 +246,7 @@ export class AppController {
       aiDifficulty: this.aiDifficulty,
     });
     try {
-      this.renderer = await PucklashRenderer.create(this.stageEl);
+      this.renderer = await AirswerveRenderer.create(this.stageEl);
       this.renderer.setLocalSide(0);
       this.renderer.resize();
       this.applyActiveTheme();

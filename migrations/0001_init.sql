@@ -1,4 +1,4 @@
--- PUCKLASH v3.0.0 D1 schema
+-- AIRSWERVE v3.0.0 D1 schema
 
 CREATE TABLE IF NOT EXISTS players (
   id TEXT PRIMARY KEY,

@@ -306,7 +306,7 @@ export class LanTransport {
     const pc = this.createPeerConnection();
     if (!pc) return;
     try {
-      const dc = pc.createDataChannel('pucklash-lan', {
+      const dc = pc.createDataChannel('airswerve-lan', {
         ordered: false,
         maxRetransmits: 0,
       });

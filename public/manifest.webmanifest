@@ -1,6 +1,6 @@
 {
-  "name": "PUCKLASH",
-  "short_name": "PUCKLASH",
+  "name": "AIRSWERVE",
+  "short_name": "AIRSWERVE",
   "description": "Fast 1v1 browser game where shockwaves dent the floor and curve the ball mid-flight.",
   "start_url": "/",
   "display": "standalone",

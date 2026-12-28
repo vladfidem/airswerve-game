@@ -14,7 +14,7 @@ export interface PhonePadOptions {
 
 /**
  * Full-screen Tactile Mobile Gamepad + Gyroscope controller for Player 2 (Fuchsia).
- * Joins a LAN Pucklash room via QR code in 1 second and streams inputs over WebRTC P2P / WS relay.
+ * Joins a LAN Airswerve room via QR code in 1 second and streams inputs over WebRTC P2P / WS relay.
  */
 export class PhoneGamepadView {
   private readonly root: HTMLElement;

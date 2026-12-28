@@ -266,7 +266,7 @@ describe('LanTransport online routing, STUN & fallback', () => {
 
     FakeWebSocket.instances = [];
     (globalThis as any).window = {
-      location: { protocol: 'https:', host: 'pucklash.example', origin: 'https://pucklash.example', hostname: 'pucklash.example', port: '' },
+      location: { protocol: 'https:', host: 'airswerve.example', origin: 'https://airswerve.example', hostname: 'airswerve.example', port: '' },
       setInterval,
       clearInterval,
     };
@@ -303,7 +303,7 @@ describe('LanTransport online routing, STUN & fallback', () => {
       const hostPromise = transport.hostRoom(undefined, { id: 'p1', nickname: 'Neo', elo: 1050 });
       await new Promise((r) => setTimeout(r, 0));
       expect(FakeWebSocket.instances.length).toBe(1);
-      expect(FakeWebSocket.instances[0].url).toBe('wss://pucklash.example/ws/room/AB2K');
+      expect(FakeWebSocket.instances[0].url).toBe('wss://airswerve.example/ws/room/AB2K');
       FakeWebSocket.instances[0].triggerOpen();
       await hostPromise;
 
@@ -339,7 +339,7 @@ describe('LanTransport online routing, STUN & fallback', () => {
 
       const transport = new LanTransport({});
       const hostPromise = transport.hostRoom('QWER', { id: 'p1', nickname: 'Host', elo: 1200 });
-      expect(FakeWebSocket.instances[0].url).toBe('wss://pucklash.example/ws/room/QWER');
+      expect(FakeWebSocket.instances[0].url).toBe('wss://airswerve.example/ws/room/QWER');
       FakeWebSocket.instances[0].triggerOpen();
       await hostPromise;
 
@@ -364,7 +364,7 @@ describe('LanTransport online routing, STUN & fallback', () => {
       const hostTransport = new LanTransport({ onError: (r) => errors.push(r) });
       const hostPromise = hostTransport.hostRoom();
       await new Promise((r) => setTimeout(r, 0));
-      expect(FakeWebSocket.instances[0].url).toBe('wss://pucklash.example/ws');
+      expect(FakeWebSocket.instances[0].url).toBe('wss://airswerve.example/ws');
       FakeWebSocket.instances[0].triggerOpen();
       await hostPromise;
       expect(errors).toEqual([]);
@@ -383,10 +383,10 @@ describe('LanTransport online routing, STUN & fallback', () => {
         nickname: 'Guest',
         elo: 990,
       });
-      expect(FakeWebSocket.instances[1].url).toBe('wss://pucklash.example/ws/room/CD34');
+      expect(FakeWebSocket.instances[1].url).toBe('wss://airswerve.example/ws/room/CD34');
       FakeWebSocket.instances[1].triggerError();
       await new Promise((r) => setTimeout(r, 0));
-      expect(FakeWebSocket.instances[2].url).toBe('wss://pucklash.example/ws');
+      expect(FakeWebSocket.instances[2].url).toBe('wss://airswerve.example/ws');
       FakeWebSocket.instances[2].triggerOpen();
       await joinPromise;
 

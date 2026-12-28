@@ -383,7 +383,7 @@ const server = Bun.serve<WsData>({
       }
     }
 
-    return new Response('PUCKLASH Signaling Server Online', {
+    return new Response('AIRSWERVE Signaling Server Online', {
       status: 200,
       headers: { 'Content-Type': 'text/plain' },
     });
@@ -538,5 +538,5 @@ const server = Bun.serve<WsData>({
 
 const lanIp = detectLanIpv4();
 console.log(
-  `[PUCKLASH] Signaling server listening on http://0.0.0.0:${server.port} (LAN: http://${lanIp}:${CLIENT_PORT})`,
+  `[AIRSWERVE] Signaling server listening on http://0.0.0.0:${server.port} (LAN: http://${lanIp}:${CLIENT_PORT})`,
 );

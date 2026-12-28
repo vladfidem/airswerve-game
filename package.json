@@ -1,9 +1,9 @@
 {
-  "name": "pucklash",
+  "name": "airswerve",
   "version": "3.1.0",
   "private": true,
   "type": "module",
-  "description": "Pucklash — 1v1 browser game (WebGPU + Rapier2D + WebRTC)",
+  "description": "Airswerve — 1v1 browser game (WebGPU + Rapier2D + WebRTC)",
   "scripts": {
     "dev": "bun run scripts/dev.ts",
     "dev:client": "vite --host 0.0.0.0 --port 5173",

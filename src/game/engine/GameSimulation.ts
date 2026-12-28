@@ -41,7 +41,7 @@ const DASH_ACTIVE_DURATION = 0.18;
 const PERFECT_STRIKE_DIST = 1.95;
 
 /**
- * Deterministic 120 Hz Pucklash simulation engine.
+ * Deterministic 120 Hz Airswerve simulation engine.
  * Combines Rapier2D court physics with the unified GravityField so every wave
  * and crater deforming the court floor physically steers the ball in real time.
  */

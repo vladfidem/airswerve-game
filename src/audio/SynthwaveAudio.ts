@@ -11,7 +11,7 @@ import {
 } from './musicScale';
 
 /**
- * Procedural Web Audio API Synthwave Synthesizer for PUCKLASH.
+ * Procedural Web Audio API Synthwave Synthesizer for AIRSWERVE.
  * Generates a dynamic 124 BPM synthwave beat whose energy scales with ball speedMultiplier
  * and rallyCount, a continuous subtle gravity-field harmonic hum, and in-key musical SFX.
  */

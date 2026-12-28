@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "pucklash",
+      "name": "airswerve",
       "dependencies": {
         "@dimforge/rapier2d-compat": "^0.14.0",
         "qrcode": "^1.5.4",
